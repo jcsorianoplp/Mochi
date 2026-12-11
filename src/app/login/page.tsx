@@ -1,0 +1,175 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Sparkles, ArrowRight, Lock, Mail } from 'lucide-react';
+import { createClient } from '@/lib/supabase/client';
+
+export default function LoginPage() {
+  const router = useRouter();
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+
+    try {
+      const supabase = createClient();
+      if (mode === 'signin') {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (signInError) throw signInError;
+        router.push('/');
+        router.refresh();
+      } else {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+        });
+        if (signUpError) throw signUpError;
+        if (data.session) {
+          router.push('/onboarding');
+          router.refresh();
+        } else {
+          setNotice('Check your email to confirm your account, then sign in right here!');
+          setMode('signin');
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="min-h-[100dvh] bg-[#FAF7F2] flex flex-col items-center justify-center px-5 py-8">
+      <div className="w-full max-w-sm">
+        <div className="text-center mb-6">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-[#FFFDF9] border border-[#EAE2D6] shadow-sm text-3xl mb-3">
+            🍡
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#2D2926]">Mochi</h1>
+          <p className="text-sm text-[#7C726A] mt-1">
+            A cozy little corner on your home screen—just for the two of you.
+          </p>
+        </div>
+
+        <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-3xl p-5 shadow-[0_12px_30px_-14px_rgba(45,41,38,0.14)]">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F3ECE2] mb-5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setError(null);
+              }}
+              className={`py-2 text-xs font-semibold rounded-xl transition ${
+                mode === 'signin'
+                  ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
+                  : 'text-[#7C726A]'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setError(null);
+              }}
+              className={`py-2 text-xs font-semibold rounded-xl transition ${
+                mode === 'signup'
+                  ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
+                  : 'text-[#7C726A]'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-[#7C726A] mb-1.5">
+                Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#7C726A] mb-1.5">
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                />
+              </div>
+            </div>
+
+            {error && (
+              <p className="text-xs text-[#C74B5B] bg-[#FFF0F2] border border-[#F8CFD5] rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
+
+            {notice && (
+              <p className="text-xs text-[#2F6F54] bg-[#F0FAF5] border border-[#CBEAD9] rounded-xl px-3 py-2">
+                {notice}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60"
+            >
+              {loading
+                ? 'One moment...'
+                : mode === 'signin'
+                ? 'Open Our Mochi'
+                : 'Sign Up & Pair'}
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </form>
+        </div>
+
+        <div className="mt-4 text-center">
+          <Link
+            href="/?demo=1"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] transition shadow-2xs"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#E46E7D]" />
+            Try Interactive Demo (No Account Needed)
+          </Link>
+        </div>
+      </div>
+    </main>
+  );
+}

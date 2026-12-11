@@ -1,0 +1,102 @@
+import { redirect } from 'next/navigation';
+import { createClient } from '@/lib/supabase/server';
+import { getLocalDateString } from '@/lib/prompts';
+import { MochiBoard } from '@/components/MochiBoard';
+import type {
+  CanvasState,
+  DailyPromptState,
+  DoodleArchiveItem,
+  Room,
+  RoomMember,
+  StatusPreset,
+} from '@/types/mochi';
+
+export const dynamic = 'force-dynamic';
+
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ demo?: string }>;
+}) {
+  const params = await searchParams;
+  if (params.demo === '1') {
+    return <MochiBoard demoMode />;
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    redirect('/login');
+  }
+
+  const { data: myMember } = await supabase
+    .from('room_members')
+    .select('*')
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  if (!myMember) {
+    redirect('/onboarding');
+  }
+
+  const [
+    { data: room },
+    { data: members },
+    { data: presets },
+    { data: canvas },
+    { data: archive },
+  ] = await Promise.all([
+    supabase.from('rooms').select('*').eq('id', myMember.room_id).single(),
+    supabase.from('room_members').select('*').eq('room_id', myMember.room_id),
+    supabase
+      .from('status_presets')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('sort_order', { ascending: true }),
+    supabase.from('canvas_state').select('*').eq('room_id', myMember.room_id).single(),
+    supabase
+      .from('doodle_archive')
+      .select('*')
+      .eq('room_id', myMember.room_id)
+      .order('created_at', { ascending: false })
+      .limit(24),
+  ]);
+
+  if (!room) {
+    redirect('/onboarding');
+  }
+
+  const typedRoom = room as Room;
+  const typedMembers = (members || []) as RoomMember[];
+  const me = typedMembers.find((m) => m.user_id === user.id) || (myMember as RoomMember);
+  const partner = typedMembers.find((m) => m.user_id !== user.id) || null;
+  const todayDate = getLocalDateString(typedRoom.timezone || 'Asia/Manila');
+
+  const { data: promptData } = await supabase.rpc('get_daily_prompt_state', {
+    p_date: todayDate,
+  });
+
+  const typedCanvas: CanvasState = (canvas as CanvasState) || {
+    room_id: typedRoom.id,
+    strokes: [],
+    stickers: [],
+    paper_color: '#FFFDF5',
+    updated_by: null,
+    updated_at: new Date().toISOString(),
+  };
+
+  return (
+    <MochiBoard
+      initialRoom={typedRoom}
+      initialMe={me}
+      initialPartner={partner}
+      initialPresets={(presets || []) as StatusPreset[]}
+      initialCanvas={typedCanvas}
+      initialPrompt={(promptData as DailyPromptState) || null}
+      initialArchive={(archive || []) as DoodleArchiveItem[]}
+    />
+  );
+}
