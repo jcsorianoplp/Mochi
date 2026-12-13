@@ -4,6 +4,14 @@ import type { CanvasPoint, CanvasState, CanvasSticker, CanvasStroke } from '@/ty
 export const CANVAS_WIDTH = 1000;
 export const CANVAS_HEIGHT = 750;
 
+export interface CanvasViewportRect {
+  scale: number;
+  drawWidth: number;
+  drawHeight: number;
+  offsetX: number;
+  offsetY: number;
+}
+
 export const INK_COLORS = [
   { name: 'Charcoal', value: '#2D2926' },
   { name: 'Strawberry', value: '#E46E7D' },
@@ -31,16 +39,46 @@ export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+/**
+ * Computes a uniform, aspect-ratio-preserving coordinate viewport centered inside
+ * any container width/height so strokes and stickers never stretch between tall
+ * Android/iOS phones, compact screens, and 4:3 tablets.
+ */
+export function computeCanvasViewport(
+  containerWidth: number,
+  containerHeight: number
+): CanvasViewportRect {
+  const safeW = containerWidth > 0 ? containerWidth : CANVAS_WIDTH;
+  const safeH = containerHeight > 0 ? containerHeight : CANVAS_HEIGHT;
+  const scale = Math.min(safeW / CANVAS_WIDTH, safeH / CANVAS_HEIGHT);
+  const drawWidth = CANVAS_WIDTH * scale;
+  const drawHeight = CANVAS_HEIGHT * scale;
+  return {
+    scale,
+    drawWidth,
+    drawHeight,
+    offsetX: (safeW - drawWidth) / 2,
+    offsetY: (safeH - drawHeight) / 2,
+  };
+}
+
 export function normalizePoint(
   clientX: number,
   clientY: number,
   rect: { left: number; top: number; width: number; height: number },
   pressure = 0.5
 ): CanvasPoint {
-  const safeW = rect.width > 0 ? rect.width : 1;
-  const safeH = rect.height > 0 ? rect.height : 1;
-  const x = clamp(((clientX - rect.left) / safeW) * CANVAS_WIDTH, 0, CANVAS_WIDTH);
-  const y = clamp(((clientY - rect.top) / safeH) * CANVAS_HEIGHT, 0, CANVAS_HEIGHT);
+  const vp = computeCanvasViewport(rect.width, rect.height);
+  const x = clamp(
+    ((clientX - rect.left - vp.offsetX) / (vp.drawWidth || 1)) * CANVAS_WIDTH,
+    0,
+    CANVAS_WIDTH
+  );
+  const y = clamp(
+    ((clientY - rect.top - vp.offsetY) / (vp.drawHeight || 1)) * CANVAS_HEIGHT,
+    0,
+    CANVAS_HEIGHT
+  );
   return {
     x: Math.round(x * 10) / 10,
     y: Math.round(y * 10) / 10,
@@ -53,9 +91,10 @@ export function denormalizePoint(
   targetWidth: number,
   targetHeight: number
 ): { x: number; y: number } {
+  const vp = computeCanvasViewport(targetWidth, targetHeight);
   return {
-    x: (point.x / CANVAS_WIDTH) * targetWidth,
-    y: (point.y / CANVAS_HEIGHT) * targetHeight,
+    x: vp.offsetX + (point.x / CANVAS_WIDTH) * vp.drawWidth,
+    y: vp.offsetY + (point.y / CANVAS_HEIGHT) * vp.drawHeight,
   };
 }
 
@@ -80,18 +119,16 @@ export function getStrokeSvgPath(
   targetWidth = CANVAS_WIDTH,
   targetHeight = CANVAS_HEIGHT
 ): string {
-  const scaleX = targetWidth / CANVAS_WIDTH;
-  const scaleY = targetHeight / CANVAS_HEIGHT;
-  const avgScale = (scaleX + scaleY) / 2;
+  const vp = computeCanvasViewport(targetWidth, targetHeight);
 
   const inputPoints = stroke.points.map((pt) => [
-    pt.x * scaleX,
-    pt.y * scaleY,
+    vp.offsetX + pt.x * vp.scale,
+    vp.offsetY + pt.y * vp.scale,
     pt.p ?? 0.5,
   ]);
 
   const outline = getStroke(inputPoints, {
-    size: (stroke.isEraser ? stroke.size * 2 : stroke.size) * avgScale,
+    size: (stroke.isEraser ? stroke.size * 2 : stroke.size) * vp.scale,
     thinning: stroke.isEraser ? 0 : 0.45,
     smoothing: 0.55,
     streamline: 0.45,
@@ -126,40 +163,41 @@ export function renderCanvasToContext(
   loadedImages: Record<string, HTMLImageElement>,
   includeDotGrid = true
 ): void {
-  const scaleX = width / CANVAS_WIDTH;
-  const scaleY = height / CANVAS_HEIGHT;
+  const vp = computeCanvasViewport(width, height);
 
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = state.paper_color || '#FFFDF5';
   ctx.fillRect(0, 0, width, height);
 
+  // Full-bleed paper dot grid across the whole card (no letterbox bars)
   if (includeDotGrid) {
     ctx.fillStyle = 'rgba(45, 41, 38, 0.08)';
-    const step = 36 * ((scaleX + scaleY) / 2);
+    const step = Math.max(18, 36 * vp.scale);
     for (let gx = step / 2; gx < width; gx += step) {
       for (let gy = step / 2; gy < height; gy += step) {
         ctx.beginPath();
-        ctx.arc(gx, gy, Math.max(1, 1.2 * scaleX), 0, Math.PI * 2);
+        ctx.arc(gx, gy, Math.max(1, 1.2 * vp.scale), 0, Math.PI * 2);
         ctx.fill();
       }
     }
   }
 
+  // Uniform-scaled stickers inside the centered drawing viewport
   for (const sticker of state.stickers) {
     const img = loadedImages[sticker.id];
-    const sx = sticker.x * scaleX;
-    const sy = sticker.y * scaleY;
-    const sw = sticker.width * scaleX;
-    const sh = sticker.height * scaleY;
-    const pad = 8 * scaleX;
+    const sx = vp.offsetX + sticker.x * vp.scale;
+    const sy = vp.offsetY + sticker.y * vp.scale;
+    const sw = sticker.width * vp.scale;
+    const sh = sticker.height * vp.scale;
+    const pad = 8 * vp.scale;
 
     ctx.save();
     ctx.translate(sx + sw / 2, sy + sh / 2);
     ctx.rotate((sticker.rotation * Math.PI) / 180);
 
     ctx.shadowColor = 'rgba(45, 41, 38, 0.14)';
-    ctx.shadowBlur = 10 * scaleX;
-    ctx.shadowOffsetY = 4 * scaleY;
+    ctx.shadowBlur = 10 * vp.scale;
+    ctx.shadowOffsetY = 4 * vp.scale;
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(-sw / 2 - pad, -sh / 2 - pad, sw + pad * 2, sh + pad * 2.6);
 

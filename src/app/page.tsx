@@ -1,7 +1,7 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { getLocalDateString } from '@/lib/prompts';
-import { MochiBoard } from '@/components/MochiBoard';
+import { MochiBoard, type ShortcutAction } from '@/components/MochiBoard';
 import type {
   CanvasState,
   DailyPromptState,
@@ -13,14 +13,20 @@ import type {
 
 export const dynamic = 'force-dynamic';
 
+const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'prompt'];
+
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string }>;
+  searchParams: Promise<{ demo?: string; action?: string }>;
 }) {
   const params = await searchParams;
+  const initialAction = VALID_ACTIONS.includes(params.action as ShortcutAction)
+    ? (params.action as ShortcutAction)
+    : undefined;
+
   if (params.demo === '1') {
-    return <MochiBoard demoMode />;
+    return <MochiBoard demoMode initialAction={initialAction} />;
   }
 
   const supabase = await createClient();
@@ -90,6 +96,7 @@ export default async function HomePage({
 
   return (
     <MochiBoard
+      initialAction={initialAction}
       initialRoom={typedRoom}
       initialMe={me}
       initialPartner={partner}

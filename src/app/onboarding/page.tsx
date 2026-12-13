@@ -62,7 +62,7 @@ export default function OnboardingPage() {
   }
 
   return (
-    <main className="min-h-[100dvh] bg-[#FAF7F2] flex flex-col items-center justify-center px-5 py-8">
+    <main className="min-h-[var(--app-vh)] bg-[var(--mochi-bg)] flex flex-col items-center justify-center safe-area-page py-8">
       <div className="w-full max-w-sm bg-[#FFFDF9] border border-[#EAE2D6] rounded-3xl p-5 shadow-[0_12px_30px_-14px_rgba(45,41,38,0.14)]">
         <div className="text-center mb-5">
           <div className="text-3xl mb-1">{avatarEmoji}</div>
@@ -79,7 +79,7 @@ export default function OnboardingPage() {
               setTab('create');
               setError(null);
             }}
-            className={`py-2 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition ${
+            className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition ${
               tab === 'create' ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs' : 'text-[#7C726A]'
             }`}
           >
@@ -92,7 +92,7 @@ export default function OnboardingPage() {
               setTab('join');
               setError(null);
             }}
-            className={`py-2 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition ${
+            className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition ${
               tab === 'join' ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs' : 'text-[#7C726A]'
             }`}
           >
@@ -113,7 +113,7 @@ export default function OnboardingPage() {
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="e.g. Bunny or Carl"
-              className="w-full px-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+              className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
             />
           </div>
 
@@ -121,13 +121,13 @@ export default function OnboardingPage() {
             <label className="block text-xs font-semibold text-[#7C726A] mb-1.5">
               Pick Your Mochi Icon
             </label>
-            <div className="grid grid-cols-8 gap-1.5">
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
               {AVATARS.map((emoji) => (
                 <button
                   key={emoji}
                   type="button"
                   onClick={() => setAvatarEmoji(emoji)}
-                  className={`h-9 rounded-xl text-lg flex items-center justify-center border transition ${
+                  className={`h-10 rounded-xl text-lg flex items-center justify-center border transition ${
                     avatarEmoji === emoji
                       ? 'bg-[#FFF0F2] border-[#E46E7D] scale-105'
                       : 'bg-[#FAF7F2] border-[#EAE2D6]'
@@ -150,7 +150,7 @@ export default function OnboardingPage() {
                   type="button"
                   onClick={() => setAccentColor(c.value)}
                   aria-label={c.name}
-                  className={`w-8 h-8 rounded-full border-2 transition ${
+                  className={`w-9 h-9 rounded-full border-2 transition ${
                     accentColor === c.value ? 'border-[#2D2926] scale-110' : 'border-transparent'
                   }`}
                   style={{ backgroundColor: c.value }}
@@ -171,7 +171,7 @@ export default function OnboardingPage() {
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                 placeholder="e.g. MOCH26"
-                className="w-full px-3.5 py-2.5 text-sm font-mono tracking-widest uppercase rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#A7D7C5]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm font-mono tracking-widest uppercase rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#A7D7C5]"
               />
             </div>
           )}
@@ -185,7 +185,7 @@ export default function OnboardingPage() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-3 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60"
+            className="w-full min-h-[46px] py-3 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60"
           >
             {loading
               ? 'Preparing your board...'

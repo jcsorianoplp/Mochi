@@ -1,9 +1,101 @@
+export type DensityPreference = 'auto' | 'compact' | 'comfortable' | 'spacious';
+export type EffectiveDensity = 'compact' | 'comfortable' | 'spacious';
+export type BoardTheme = 'classic' | 'strawberry' | 'matcha' | 'butter';
+
+export type WidgetId =
+  | 'presence'
+  | 'canvas'
+  | 'status_pills'
+  | 'daily_prompt'
+  | 'mini_note';
+
+export type WidgetSize = 'compact' | 'standard' | 'expanded';
+export type WidgetSurface =
+  | 'default'
+  | 'cream'
+  | 'blush'
+  | 'matcha'
+  | 'butter'
+  | 'lavender';
+
+export interface WidgetConfigItem {
+  id: WidgetId;
+  enabled: boolean;
+  order: number;
+  size: WidgetSize;
+  surface: WidgetSurface;
+  options?: Record<string, string | number | boolean>;
+}
+
+export interface UserWidgetPreferences {
+  version: 1;
+  density: DensityPreference;
+  theme: BoardTheme;
+  widgets: WidgetConfigItem[];
+}
+
+export interface NotificationPrefs {
+  nudge: boolean;
+  status: boolean;
+  doodle: boolean;
+  prompt: boolean;
+  note: boolean;
+}
+
+export interface MiniNoteData {
+  text: string;
+  updated_by: string | null;
+  updated_by_name?: string | null;
+  updated_at: string | null;
+}
+
+export interface SharedWidgetsData {
+  miniNote?: MiniNoteData;
+}
+
+export interface WidgetCardConfig {
+  size: 'small' | 'medium';
+  theme: BoardTheme;
+  show: 'combo' | 'status' | 'note' | 'prompt';
+}
+
+export interface WidgetFeedSnapshot {
+  roomName: string;
+  updatedAt: string;
+  me: {
+    displayName: string;
+    avatarEmoji: string;
+    statusEmoji: string;
+    statusLabel: string;
+    statusUpdatedAt: string;
+  };
+  partner: {
+    displayName: string;
+    avatarEmoji: string;
+    statusEmoji: string;
+    statusLabel: string;
+    statusUpdatedAt: string;
+  } | null;
+  miniNote: {
+    text: string;
+    updatedByName: string | null;
+    updatedAt: string | null;
+  } | null;
+  dailyPrompt: {
+    question: string;
+    myAnswered: boolean;
+    partnerAnswered: boolean;
+    revealed: boolean;
+  } | null;
+}
+
 export interface Room {
   id: string;
   invite_code: string;
   name: string;
   timezone: string;
   created_at: string;
+  shared_widgets?: SharedWidgetsData | null;
 }
 
 export interface RoomMember {
@@ -17,6 +109,8 @@ export interface RoomMember {
   status_updated_at: string;
   last_pinged_at: string | null;
   joined_at: string;
+  widget_preferences?: UserWidgetPreferences | null;
+  notification_prefs?: NotificationPrefs | null;
 }
 
 export interface StatusPreset {
@@ -104,7 +198,7 @@ export interface PromptJournalEntry {
   responses: PromptJournalResponse[];
 }
 
-export type PingKind = 'nudge' | 'status' | 'doodle' | 'prompt';
+export type PingKind = 'nudge' | 'status' | 'doodle' | 'prompt' | 'note';
 
 export interface PingEvent {
   id: string;

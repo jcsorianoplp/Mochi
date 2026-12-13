@@ -1,8 +1,39 @@
 'use client';
 
-import { useState } from 'react';
-import { Bell, BellOff, Check, Copy, LogOut, Send, X } from 'lucide-react';
-import type { Room, RoomMember } from '@/types/mochi';
+import { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  Bell,
+  BellOff,
+  Check,
+  Copy,
+  LayoutGrid,
+  LogOut,
+  Send,
+  Share,
+  Smartphone,
+} from 'lucide-react';
+import { AdaptiveSheet } from '@/components/AdaptiveSheet';
+import type { PushCapabilityState } from '@/lib/notifications';
+import type {
+  DensityPreference,
+  NotificationPrefs,
+  Room,
+  RoomMember,
+} from '@/types/mochi';
+
+export interface PushStatusInfo {
+  vapidConfigured: boolean;
+  myDeviceCount: number;
+  partnerDeviceCount: number;
+  partnerName: string | null;
+}
+
+export interface TestPushOutcome {
+  ok: boolean;
+  sent: number;
+  message: string;
+}
 
 interface SettingsSheetProps {
   open: boolean;
@@ -12,13 +43,39 @@ interface SettingsSheetProps {
   demoMode?: boolean;
   pushEnabled: boolean;
   pushBusy: boolean;
+  pushCapability: PushCapabilityState;
+  pushStatus: PushStatusInfo | null;
+  notificationPrefs: NotificationPrefs;
+  densityPreference: DensityPreference;
+  onChangeDensity: (density: DensityPreference) => void;
+  onOpenCustomize: () => void;
   onTogglePush: () => Promise<void>;
-  onSendTestPush: () => Promise<void>;
+  onSendTestPush: () => Promise<TestPushOutcome>;
+  onUpdateNotificationPrefs: (next: NotificationPrefs) => Promise<void>;
   onUpdateProfile: (displayName: string, avatarEmoji: string) => Promise<void>;
   onSignOut: () => Promise<void>;
 }
 
 const AVATARS = ['🍡', '🍓', '🍵', '🍑', '🐻', '🐰', '☁️', '🌸'];
+
+const NOTIFICATION_CATEGORIES: {
+  key: keyof NotificationPrefs;
+  label: string;
+  desc: string;
+}[] = [
+  { key: 'nudge', label: 'Thinking-of-You Pings', desc: 'Haptic squeeze alerts' },
+  { key: 'status', label: 'Status Updates', desc: 'When partner taps a status pill' },
+  { key: 'doodle', label: 'Sticky Note Doodles', desc: 'Throttled alerts for new sketches' },
+  { key: 'note', label: 'Pinned Mini-Note', desc: 'When the pinned text note changes' },
+  { key: 'prompt', label: "Today's Question", desc: 'Replies & reveal unlocks' },
+];
+
+const DENSITY_CHIPS: { value: DensityPreference; label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'compact', label: 'Compact' },
+  { value: 'comfortable', label: 'Cozy' },
+  { value: 'spacious', label: 'Spacious' },
+];
 
 export function SettingsSheet({
   open,
@@ -28,8 +85,15 @@ export function SettingsSheet({
   demoMode = false,
   pushEnabled,
   pushBusy,
+  pushCapability,
+  pushStatus,
+  notificationPrefs,
+  densityPreference,
+  onChangeDensity,
+  onOpenCustomize,
   onTogglePush,
   onSendTestPush,
+  onUpdateNotificationPrefs,
   onUpdateProfile,
   onSignOut,
 }: SettingsSheetProps) {
@@ -37,9 +101,13 @@ export function SettingsSheet({
   const [avatar, setAvatar] = useState(me.avatar_emoji);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [testSent, setTestSent] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+  const [testOutcome, setTestOutcome] = useState<TestPushOutcome | null>(null);
 
-  if (!open) return null;
+  useEffect(() => {
+    setName(me.display_name);
+    setAvatar(me.avatar_emoji);
+  }, [me.avatar_emoji, me.display_name]);
 
   async function handleCopyCode() {
     try {
@@ -64,28 +132,28 @@ export function SettingsSheet({
   }
 
   async function handleTestPush() {
-    await onSendTestPush();
-    setTestSent(true);
-    setTimeout(() => setTestSent(false), 2000);
+    setTestingPush(true);
+    setTestOutcome(null);
+    try {
+      const result = await onSendTestPush();
+      setTestOutcome(result);
+    } finally {
+      setTestingPush(false);
+    }
+  }
+
+  function handleToggleCategory(key: keyof NotificationPrefs) {
+    void onUpdateNotificationPrefs({
+      ...notificationPrefs,
+      [key]: !notificationPrefs[key],
+    });
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#2D2926]/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-md bg-[#FAF7F2] border border-[#EAE2D6] rounded-t-3xl sm:rounded-3xl p-4 shadow-2xl max-h-[85dvh] overflow-y-auto space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-[#2D2926]">Mochi Settings</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Settings"
-            className="p-2 rounded-full bg-[#FFFDF9] border border-[#EAE2D6] text-[#7C726A]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
+    <AdaptiveSheet open={open} onClose={onClose} title="Mochi Settings">
+      <div className="p-4 space-y-4">
         {/* Invite code */}
-        <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3 flex items-center justify-between">
+        <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3 flex items-center justify-between gap-2">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wide text-[#7C726A]">
               Private Space Invite Code
@@ -97,55 +165,218 @@ export function SettingsSheet({
           <button
             type="button"
             onClick={handleCopyCode}
-            className="px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold flex items-center gap-1.5"
+            className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold flex items-center gap-1.5"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-[#4D8B6F]" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? (
+              <Check className="w-3.5 h-3.5 text-[#4D8B6F]" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
             {copied ? 'Copied' : 'Copy'}
           </button>
         </div>
 
-        {/* Push notifications */}
-        <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
+        {/* Real Phone Push Notifications */}
+        <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3.5 space-y-3">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-xs font-bold text-[#2D2926]">Lock-Screen Ping Notifications</p>
-              <p className="text-[11px] text-[#7C726A]">
+              <p className="text-xs font-bold text-[#2D2926]">
+                Real Phone Notifications
+              </p>
+              <p className="text-[11px] text-[#7C726A] leading-snug mt-0.5">
                 {demoMode
-                  ? 'Sign in to enable live Web Push on your phones.'
-                  : 'Triggers gentle haptic vibrations on Android & Home Screen alerts on iOS.'}
+                  ? 'Sign in to receive lock-screen Web Push alerts on Android & iPhone.'
+                  : 'Sends lock-screen alerts with vibration on Android & Home-Screen push alerts on iPhone.'}
               </p>
             </div>
             <button
               type="button"
-              disabled={demoMode || pushBusy}
+              disabled={
+                demoMode ||
+                pushBusy ||
+                (!pushEnabled && pushCapability !== 'ready')
+              }
               onClick={onTogglePush}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 transition disabled:opacity-50 ${
+              className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 transition disabled:opacity-50 ${
                 pushEnabled
                   ? 'bg-[#F0FAF5] text-[#2F6F54] border border-[#A7D7C5]'
                   : 'bg-[#2D2926] text-white'
               }`}
             >
-              {pushEnabled ? <Bell className="w-3.5 h-3.5" /> : <BellOff className="w-3.5 h-3.5" />}
+              {pushEnabled ? (
+                <Bell className="w-3.5 h-3.5" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5" />
+              )}
               {pushBusy ? '...' : pushEnabled ? 'Enabled' : 'Enable'}
             </button>
           </div>
 
-          {pushEnabled && !demoMode && (
-            <button
-              type="button"
-              onClick={handleTestPush}
-              className="w-full py-2 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center justify-center gap-1.5"
-            >
-              <Send className="w-3.5 h-3.5 text-[#E46E7D]" />
-              {testSent ? 'Test Ping Sent!' : 'Send Test Notification to This Device'}
-            </button>
+          {/* Platform-specific guidance */}
+          {!demoMode && pushCapability === 'ios-needs-homescreen' && (
+            <div className="rounded-xl bg-[#FFF8D6] border border-[#F2DC96] p-2.5 text-[11px] text-[#6E5312] leading-snug flex items-start gap-2">
+              <Share className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                <strong>iPhone / iPad requirement:</strong> Tap Safari&apos;s{' '}
+                <strong>Share</strong> button → <strong>Add to Home Screen</strong>, then open Mochi from its Home Screen icon to enable real push alerts.
+              </span>
+            </div>
           )}
+
+          {!demoMode && pushCapability === 'denied' && (
+            <div className="rounded-xl bg-[#FFF0F2] border border-[#F8CFD5] p-2.5 text-[11px] text-[#B84A5B] leading-snug flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Notifications are blocked in your browser/OS settings. Allow notifications for Mochi in iPhone Settings or Android Chrome Site Settings, then reload.
+              </span>
+            </div>
+          )}
+
+          {!demoMode && pushCapability === 'missing-vapid' && (
+            <div className="rounded-xl bg-[#FFF0F2] border border-[#F8CFD5] p-2.5 text-[11px] text-[#B84A5B] leading-snug">
+              Push keys are not present in this client build yet. Redeploy after setting VAPID keys.
+            </div>
+          )}
+
+          {/* Device connection readout */}
+          {!demoMode && pushStatus && (
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] px-2.5 py-2">
+                <span className="block text-[10px] font-bold uppercase text-[#7C726A]">
+                  Your Devices
+                </span>
+                <span
+                  className={`font-semibold ${
+                    pushStatus.myDeviceCount > 0
+                      ? 'text-[#2F6F54]'
+                      : 'text-[#7C726A]'
+                  }`}
+                >
+                  {pushStatus.myDeviceCount > 0
+                    ? `Connected (${pushStatus.myDeviceCount})`
+                    : 'Not subscribed'}
+                </span>
+              </div>
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] px-2.5 py-2">
+                <span className="block text-[10px] font-bold uppercase text-[#7C726A]">
+                  {pushStatus.partnerName || 'Partner'}&apos;s Phone
+                </span>
+                <span
+                  className={`font-semibold ${
+                    pushStatus.partnerDeviceCount > 0
+                      ? 'text-[#2F6F54]'
+                      : 'text-[#8B6415]'
+                  }`}
+                >
+                  {pushStatus.partnerDeviceCount > 0
+                    ? `Ready (${pushStatus.partnerDeviceCount})`
+                    : 'Not enabled yet'}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Real test push with honest delivery readout */}
+          {pushEnabled && !demoMode && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={testingPush}
+                onClick={handleTestPush}
+                className="w-full min-h-[40px] py-2 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center justify-center gap-1.5 active:scale-[0.99] transition disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5 text-[#E46E7D]" />
+                {testingPush
+                  ? 'Sending to your phone...'
+                  : 'Send Test Notification to This Phone'}
+              </button>
+              {testOutcome && (
+                <p
+                  className={`text-[11px] rounded-xl px-2.5 py-1.5 ${
+                    testOutcome.ok && testOutcome.sent > 0
+                      ? 'bg-[#F0FAF5] text-[#2F6F54] border border-[#CBEAD9]'
+                      : 'bg-[#FFF0F2] text-[#B84A5B] border border-[#F8CFD5]'
+                  }`}
+                >
+                  {testOutcome.message}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Per-category notification toggles */}
+          <div className="pt-2 border-t border-[#EAE2D6]/80 space-y-1.5">
+            <p className="text-[11px] font-bold text-[#7C726A] uppercase tracking-wide">
+              Alert Categories
+            </p>
+            {NOTIFICATION_CATEGORIES.map((cat) => (
+              <label
+                key={cat.key}
+                className="flex items-center justify-between gap-2 py-1 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#2D2926]">{cat.label}</p>
+                  <p className="text-[10px] text-[#7C726A]">{cat.desc}</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={notificationPrefs[cat.key]}
+                  onChange={() => handleToggleCategory(cat.key)}
+                  className="w-4 h-4 accent-[#2D2926] shrink-0"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+
+        {/* Quick Screen Density & Widgets Shortcut */}
+        <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-[#2D2926] flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-[#E46E7D]" />
+                Screen Fit &amp; Widgets
+              </p>
+              <p className="text-[11px] text-[#7C726A]">
+                Pick spacing density or customize your widgets &amp; phone card.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {DENSITY_CHIPS.map((chip) => (
+              <button
+                key={chip.value}
+                type="button"
+                onClick={() => onChangeDensity(chip.value)}
+                className={`min-h-[38px] rounded-xl border text-xs font-semibold transition ${
+                  densityPreference === chip.value
+                    ? 'bg-[#2D2926] text-[#FAF7F2] border-[#2D2926]'
+                    : 'bg-[#FAF7F2] text-[#2D2926] border-[#EAE2D6]'
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenCustomize();
+            }}
+            className="w-full min-h-[40px] py-2 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center justify-center gap-1.5"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-[#E46E7D]" />
+            Open Widget &amp; Phone Card Customizer
+          </button>
         </div>
 
         {/* Profile */}
         <form
           onSubmit={handleSaveProfile}
-          className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3 space-y-3"
+          className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3.5 space-y-3"
         >
           <p className="text-xs font-bold text-[#2D2926]">Your Mochi Profile</p>
           <input
@@ -153,15 +384,15 @@ export function SettingsSheet({
             maxLength={24}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="w-full px-3 py-2 text-xs rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+            className="w-full min-h-[42px] px-3 py-2 text-xs rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
           />
-          <div className="grid grid-cols-8 gap-1.5">
+          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
             {AVATARS.map((em) => (
               <button
                 key={em}
                 type="button"
                 onClick={() => setAvatar(em)}
-                className={`h-9 rounded-xl text-lg flex items-center justify-center border ${
+                className={`h-10 rounded-xl text-lg flex items-center justify-center border ${
                   avatar === em
                     ? 'bg-[#FFF0F2] border-[#E46E7D]'
                     : 'bg-[#FAF7F2] border-[#EAE2D6]'
@@ -174,7 +405,7 @@ export function SettingsSheet({
           <button
             type="submit"
             disabled={saving || !name.trim()}
-            className="w-full py-2 rounded-xl bg-[#2D2926] text-white text-xs font-semibold disabled:opacity-50"
+            className="w-full min-h-[42px] py-2 rounded-xl bg-[#2D2926] text-white text-xs font-semibold disabled:opacity-50"
           >
             {saving ? 'Saving...' : 'Save Profile'}
           </button>
@@ -183,12 +414,12 @@ export function SettingsSheet({
         <button
           type="button"
           onClick={onSignOut}
-          className="w-full py-2.5 rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#C74B5B] flex items-center justify-center gap-1.5"
+          className="w-full min-h-[44px] py-2.5 rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#C74B5B] flex items-center justify-center gap-1.5"
         >
           <LogOut className="w-3.5 h-3.5" />
           {demoMode ? 'Exit Demo Mode' : 'Sign Out'}
         </button>
       </div>
-    </div>
+    </AdaptiveSheet>
   );
 }

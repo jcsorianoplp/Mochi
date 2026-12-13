@@ -1,33 +1,75 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Archive, LayoutGrid, Settings } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { createDemoBundle, DEMO_PARTNER_ID } from '@/lib/demo-data';
 import { getLocalDateString } from '@/lib/prompts';
+import { resolveLayoutMode } from '@/lib/viewport';
+import {
+  loadCachedWidgetPreferences,
+  normalizeSharedWidgets,
+  normalizeWidgetPreferences,
+  saveCachedWidgetPreferences,
+} from '@/lib/widgets';
+import {
+  detectPushCapability,
+  normalizeNotificationPrefs,
+  shouldSendDoodlePush,
+  urlBase64ToUint8Array,
+  type PushCapabilityState,
+} from '@/lib/notifications';
+import { useAdaptiveViewport } from '@/components/AdaptiveViewportProvider';
 import { PresenceHeader } from '@/components/PresenceHeader';
 import { LiveCanvas } from '@/components/LiveCanvas';
 import { StatusPills } from '@/components/StatusPills';
 import { DailyPromptCard } from '@/components/DailyPromptCard';
-import { FridgeArchiveSheet } from '@/components/FridgeArchiveSheet';
-import { SettingsSheet } from '@/components/SettingsSheet';
+import { MiniNoteWidget } from '@/components/widgets/MiniNoteWidget';
 import { InstallGuideBanner } from '@/components/InstallGuideBanner';
+import { PushPermissionBanner } from '@/components/PushPermissionBanner';
+import type { PushStatusInfo, TestPushOutcome } from '@/components/SettingsSheet';
 import type {
   CanvasState,
   CanvasStroke,
   DailyPromptState,
+  DensityPreference,
   DoodleArchiveItem,
+  NotificationPrefs,
   PingEvent,
   PingKind,
   PromptJournalEntry,
   Room,
   RoomMember,
+  SharedWidgetsData,
   StatusPreset,
+  UserWidgetPreferences,
+  WidgetConfigItem,
 } from '@/types/mochi';
+
+const FridgeArchiveSheet = dynamic(
+  () => import('@/components/FridgeArchiveSheet').then((m) => m.FridgeArchiveSheet),
+  { ssr: false }
+);
+
+const SettingsSheet = dynamic(
+  () => import('@/components/SettingsSheet').then((m) => m.SettingsSheet),
+  { ssr: false }
+);
+
+const WidgetCustomizerSheet = dynamic(
+  () =>
+    import('@/components/WidgetCustomizerSheet').then((m) => m.WidgetCustomizerSheet),
+  { ssr: false }
+);
+
+export type ShortcutAction = 'ping' | 'draw' | 'note' | 'prompt';
 
 interface MochiBoardProps {
   demoMode?: boolean;
+  initialAction?: ShortcutAction;
   initialRoom?: Room;
   initialMe?: RoomMember;
   initialPartner?: RoomMember | null;
@@ -37,19 +79,9 @@ interface MochiBoardProps {
   initialArchive?: DoodleArchiveItem[];
 }
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; ++i) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
 export function MochiBoard({
   demoMode = false,
+  initialAction,
   initialRoom,
   initialMe,
   initialPartner = null,
@@ -59,27 +91,38 @@ export function MochiBoard({
   initialArchive = [],
 }: MochiBoardProps) {
   const router = useRouter();
+  const { metrics, setDensityPreference, setTheme } = useAdaptiveViewport();
   const demoDefaults = useMemo(() => (demoMode ? createDemoBundle() : null), [demoMode]);
 
-  const [room] = useState<Room>(() => initialRoom || demoDefaults!.room);
+  const [room, setRoom] = useState<Room>(() => initialRoom || demoDefaults!.room);
   const [me, setMe] = useState<RoomMember>(() => initialMe || demoDefaults!.me);
-  const [partner, setPartner] = useState<RoomMember | null>(
-    () => (demoMode ? demoDefaults!.partner : initialPartner)
+  const [partner, setPartner] = useState<RoomMember | null>(() =>
+    demoMode ? demoDefaults!.partner : initialPartner
   );
-  const [presets, setPresets] = useState<StatusPreset[]>(
-    () => (demoMode ? demoDefaults!.presets : initialPresets)
+  const [presets, setPresets] = useState<StatusPreset[]>(() =>
+    demoMode ? demoDefaults!.presets : initialPresets
   );
   const [canvasState, setCanvasState] = useState<CanvasState>(
     () => initialCanvas || demoDefaults!.canvas
   );
-  const [promptState, setPromptState] = useState<DailyPromptState | null>(
-    () => (demoMode ? demoDefaults!.prompt : initialPrompt)
+  const [promptState, setPromptState] = useState<DailyPromptState | null>(() =>
+    demoMode ? demoDefaults!.prompt : initialPrompt
   );
-  const [archive, setArchive] = useState<DoodleArchiveItem[]>(
-    () => (demoMode ? demoDefaults!.archive : initialArchive)
+  const [archive, setArchive] = useState<DoodleArchiveItem[]>(() =>
+    demoMode ? demoDefaults!.archive : initialArchive
   );
-  const [journal, setJournal] = useState<PromptJournalEntry[]>(
-    () => (demoMode ? demoDefaults!.journal : [])
+  const [journal, setJournal] = useState<PromptJournalEntry[]>(() =>
+    demoMode ? demoDefaults!.journal : []
+  );
+
+  const [sharedWidgets, setSharedWidgets] = useState<SharedWidgetsData>(() =>
+    normalizeSharedWidgets((initialRoom || demoDefaults!.room).shared_widgets)
+  );
+  const [widgetPrefs, setWidgetPrefs] = useState<UserWidgetPreferences>(() =>
+    normalizeWidgetPreferences((initialMe || demoDefaults!.me).widget_preferences)
+  );
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() =>
+    normalizeNotificationPrefs((initialMe || demoDefaults!.me).notification_prefs)
   );
 
   const [pingCooldownSec, setPingCooldownSec] = useState(0);
@@ -87,12 +130,45 @@ export function MochiBoard({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [drawModeActive, setDrawModeActive] = useState(initialAction === 'draw');
+
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushStatusInfo | null>(null);
+  const [pushPermission, setPushPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >('default');
 
   const supabase = useMemo(() => (demoMode ? null : createClient()), [demoMode]);
   const canvasSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
+  const prefsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastDoodlePushAtRef = useRef<number>(0);
+  const shortcutHandledRef = useRef<boolean>(false);
+  const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
+    null
+  );
+
+  const prefsScopeKey = demoMode ? 'demo' : me.user_id;
+
+  useEffect(() => {
+    const cached = loadCachedWidgetPreferences(prefsScopeKey);
+    if (!cached) return;
+    const hasDbWidgets =
+      !demoMode &&
+      me.widget_preferences &&
+      Array.isArray(me.widget_preferences.widgets) &&
+      me.widget_preferences.widgets.length > 0;
+    if (demoMode || !hasDbWidgets) {
+      setWidgetPrefs(cached);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoMode, prefsScopeKey]);
+
+  useEffect(() => {
+    setDensityPreference(widgetPrefs.density);
+    setTheme(widgetPrefs.theme);
+  }, [setDensityPreference, setTheme, widgetPrefs.density, widgetPrefs.theme]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -111,29 +187,100 @@ export function MochiBoard({
     }
   }, []);
 
-  // Register Service Worker & check existing push subscription
-  useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
-
-    navigator.serviceWorker
-      .register('/sw.js')
-      .then(async (reg) => {
-        if ('PushManager' in window) {
-          const sub = await reg.pushManager.getSubscription();
-          setPushEnabled(Boolean(sub));
-        }
-      })
-      .catch(() => {});
+  const clearAppBadge = useCallback(() => {
+    if (typeof navigator === 'undefined') return;
+    try {
+      const nav = navigator as Navigator & { clearAppBadge?: () => Promise<void> };
+      nav.clearAppBadge?.().catch(() => {});
+      navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_BADGE' });
+    } catch {
+      // Ignore
+    }
   }, []);
 
-  // Cooldown timer for Send Ping
+  const refreshPushStatus = useCallback(async () => {
+    if (demoMode) return;
+    try {
+      const res = await fetch('/api/push/status');
+      if (res.ok) {
+        const data = (await res.json()) as PushStatusInfo;
+        setPushStatus(data);
+      }
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [demoMode]);
+
+  const pushCapability: PushCapabilityState = useMemo(() => {
+    if (typeof window === 'undefined') return 'ready';
+    return detectPushCapability({
+      isIos: metrics.platform === 'ios',
+      isStandalone: metrics.displayMode === 'standalone',
+      hasServiceWorker: 'serviceWorker' in navigator,
+      hasPushManager: 'PushManager' in window,
+      hasNotification: 'Notification' in window,
+      permission: pushPermission,
+      hasVapidKey: Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
+    });
+  }, [metrics.displayMode, metrics.platform, pushPermission]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    if ('Notification' in window) {
+      setPushPermission(Notification.permission);
+    } else {
+      setPushPermission('unsupported');
+    }
+
+    clearAppBadge();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        clearAppBadge();
+        if ('Notification' in window) {
+          setPushPermission(Notification.permission);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then(async (reg) => {
+          if ('PushManager' in window) {
+            const sub = await reg.pushManager.getSubscription();
+            setPushEnabled(Boolean(sub));
+            if (sub && !demoMode) {
+              const json = sub.toJSON();
+              if (json.endpoint && json.keys?.p256dh && json.keys?.auth) {
+                await fetch('/api/push/subscribe', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    endpoint: json.endpoint,
+                    keys: json.keys,
+                  }),
+                }).catch(() => {});
+              }
+            }
+          }
+          await refreshPushStatus();
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [clearAppBadge, demoMode, refreshPushStatus]);
+
   useEffect(() => {
     if (pingCooldownSec <= 0) return;
     const t = setTimeout(() => setPingCooldownSec((s) => Math.max(0, s - 1)), 1000);
     return () => clearTimeout(t);
   }, [pingCooldownSec]);
 
-  // Helper to hydrate signed URLs for archive items
   const hydrateArchiveUrls = useCallback(
     async (items: DoodleArchiveItem[]) => {
       if (!supabase || demoMode) return items;
@@ -170,7 +317,6 @@ export function MochiBoard({
     if (data) setPromptState(data as DailyPromptState);
   }, [demoMode, room.timezone, supabase]);
 
-  // Unified Supabase Realtime subscription
   useEffect(() => {
     if (!supabase || demoMode) return;
 
@@ -193,12 +339,25 @@ export function MochiBoard({
       })
       .on(
         'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${room.id}` },
+        (payload) => {
+          const row = payload.new as Room | undefined;
+          if (!row?.id) return;
+          setRoom(row);
+          setSharedWidgets(normalizeSharedWidgets(row.shared_widgets));
+        }
+      )
+      .on(
+        'postgres_changes',
         { event: '*', schema: 'public', table: 'room_members', filter: `room_id=eq.${room.id}` },
         (payload) => {
           const row = payload.new as RoomMember | undefined;
           if (!row?.user_id) return;
           if (row.user_id === me.user_id) {
             setMe(row);
+            if (row.notification_prefs) {
+              setNotificationPrefs(normalizeNotificationPrefs(row.notification_prefs));
+            }
           } else {
             setPartner(row);
           }
@@ -229,6 +388,8 @@ export function MochiBoard({
             showToast(`${partner?.display_name || 'Partner'}: ${ping.message}`);
           } else if (ping.kind === 'doodle') {
             showToast(`${partner?.display_name || 'Partner'} updated the sticky note 🎨`);
+          } else if (ping.kind === 'note') {
+            showToast(`${partner?.display_name || 'Partner'} pinned a mini-note 📌`);
           }
         }
       )
@@ -273,21 +434,55 @@ export function MochiBoard({
     supabase,
     triggerHaptic,
   ]);
+  const notifyPartnerPush = useCallback(
+    async (
+      kind: PingKind,
+      detail?: string,
+      opts?: { includeSelf?: boolean; onlySelf?: boolean; forceAlert?: boolean }
+    ): Promise<{
+      ok: boolean;
+      sent: number;
+      failed: number;
+      skipped?: string;
+      reason?: string;
+    }> => {
+      if (demoMode) return { ok: true, sent: 0, failed: 0, skipped: 'demo' };
+      try {
+        const res = await fetch('/api/push/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind,
+            detail,
+            includeSelf: opts?.includeSelf,
+            onlySelf: opts?.onlySelf,
+            forceAlert: opts?.forceAlert,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            ok: false,
+            sent: 0,
+            failed: 1,
+            reason: data.error || 'Push API error',
+          };
+        }
+        return {
+          ok: Boolean(data.ok),
+          sent: Number(data.sent || 0),
+          failed: Number(data.failed || 0),
+          skipped: data.skipped,
+          reason: data.reason,
+        };
+      } catch {
+        return { ok: false, sent: 0, failed: 1, reason: 'Network error sending push' };
+      }
+    },
+    [demoMode]
+  );
 
-  async function notifyPartnerPush(kind: PingKind, detail?: string, includeSelf = false) {
-    if (demoMode) return;
-    try {
-      await fetch('/api/push/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, detail, includeSelf }),
-      });
-    } catch {
-      // Non-blocking push call.
-    }
-  }
-
-  async function handleSendPing() {
+  const handleSendPing = useCallback(async () => {
     if (pingCooldownSec > 0) return;
     setPingCooldownSec(5);
     setPingAnimating(true);
@@ -312,9 +507,50 @@ export function MochiBoard({
       }),
       notifyPartnerPush('nudge'),
     ]);
+  }, [
+    demoMode,
+    me.user_id,
+    notifyPartnerPush,
+    partner?.display_name,
+    pingCooldownSec,
+    room.id,
+    showToast,
+    supabase,
+    triggerHaptic,
+  ]);
+
+  useEffect(() => {
+    if (shortcutHandledRef.current || !initialAction) return;
+    shortcutHandledRef.current = true;
+    if (initialAction === 'ping') {
+      void handleSendPing();
+    }
+  }, [handleSendPing, initialAction]);
+
+  function handleChangeWidgetPrefs(next: UserWidgetPreferences) {
+    setWidgetPrefs(next);
+    saveCachedWidgetPreferences(prefsScopeKey, next);
+
+    if (demoMode || !supabase) return;
+    if (prefsSaveTimerRef.current) {
+      clearTimeout(prefsSaveTimerRef.current);
+    }
+    prefsSaveTimerRef.current = setTimeout(async () => {
+      await supabase
+        .from('room_members')
+        .update({ widget_preferences: next })
+        .eq('user_id', me.user_id);
+    }, 400);
   }
 
-  function handleCommitCanvas(next: CanvasState) {
+  function handleChangeDensity(density: DensityPreference) {
+    handleChangeWidgetPrefs({
+      ...widgetPrefs,
+      density,
+    });
+  }
+
+  function handleCommitCanvas(next: CanvasState, reason: 'stroke' | 'other' = 'other') {
     setCanvasState(next);
     if (demoMode || !supabase) return;
 
@@ -332,6 +568,14 @@ export function MochiBoard({
           updated_at: new Date().toISOString(),
         })
         .eq('room_id', room.id);
+
+      if (reason === 'stroke') {
+        const now = Date.now();
+        if (shouldSendDoodlePush(lastDoodlePushAtRef.current, now)) {
+          lastDoodlePushAtRef.current = now;
+          void notifyPartnerPush('doodle', 'Left a new doodle on your sticky note 🎨');
+        }
+      }
     }, 350);
   }
 
@@ -342,6 +586,49 @@ export function MochiBoard({
       event: 'stroke_commit',
       payload: { stroke },
     });
+  }
+
+  async function handleSaveMiniNote(text: string) {
+    const cleaned = text.slice(0, 180);
+    const nextShared: SharedWidgetsData = {
+      ...sharedWidgets,
+      miniNote: {
+        text: cleaned,
+        updated_by: me.user_id,
+        updated_by_name: me.display_name,
+        updated_at: new Date().toISOString(),
+      },
+    };
+    setSharedWidgets(nextShared);
+
+    if (demoMode) {
+      showToast(cleaned ? 'Pinned Mini-Note updated 📌' : 'Pinned Mini-Note cleared');
+      return;
+    }
+    if (!supabase) return;
+
+    const { error } = await supabase
+      .from('rooms')
+      .update({ shared_widgets: nextShared })
+      .eq('id', room.id);
+
+    if (error) {
+      showToast('Could not save mini-note right now');
+      return;
+    }
+
+    showToast(cleaned ? 'Pinned Mini-Note synced 📌' : 'Pinned Mini-Note cleared');
+    if (cleaned) {
+      await Promise.all([
+        supabase.from('pings').insert({
+          room_id: room.id,
+          sender_id: me.user_id,
+          kind: 'note',
+          message: cleaned.slice(0, 120),
+        }),
+        notifyPartnerPush('note', cleaned.slice(0, 120)),
+      ]);
+    }
   }
 
   async function handleUploadSticker(blob: Blob, stickerId: string) {
@@ -415,7 +702,7 @@ export function MochiBoard({
     }
 
     showToast('Pinned to Fridge Archive 🧲');
-    notifyPartnerPush('doodle', 'Pinned a new doodle to your Fridge Archive 🧲');
+    void notifyPartnerPush('doodle', 'Pinned a new doodle to your Fridge Archive 🧲');
   }
 
   async function handleDeleteArchive(item: DoodleArchiveItem) {
@@ -451,7 +738,7 @@ export function MochiBoard({
       })
       .eq('user_id', me.user_id);
 
-    notifyPartnerPush('status', `${preset.emoji} ${preset.label}`);
+    void notifyPartnerPush('status', `${preset.emoji} ${preset.label}`);
   }
 
   async function handleAddPreset(emoji: string, label: string) {
@@ -542,7 +829,7 @@ export function MochiBoard({
     if (!error && data) {
       const next = data as DailyPromptState;
       setPromptState(next);
-      notifyPartnerPush(
+      void notifyPartnerPush(
         'prompt',
         next.revealed
           ? 'Both of today’s answers are unlocked! ✨'
@@ -561,7 +848,16 @@ export function MochiBoard({
   }
 
   async function handleTogglePush() {
-    if (demoMode || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    if (demoMode || typeof window === 'undefined') return;
+    if (!pushEnabled && pushCapability === 'ios-needs-homescreen') {
+      showToast('Add Mochi to iPhone Home Screen first to enable alerts');
+      return;
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      showToast('Push notifications are not supported on this browser');
+      return;
+    }
+
     setPushBusy(true);
     try {
       const reg = await navigator.serviceWorker.ready;
@@ -577,22 +873,27 @@ export function MochiBoard({
           });
         }
         setPushEnabled(false);
-        showToast('Notifications paused');
+        showToast('Phone notifications paused');
+        await refreshPushStatus();
       } else {
         const permission = await Notification.requestPermission();
+        setPushPermission(permission);
         if (permission !== 'granted') {
           showToast('Notification permission was declined');
           return;
         }
         const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
         if (!vapidPublicKey) {
-          showToast('VAPID public key is not configured');
+          showToast('VAPID public key is not configured yet');
           return;
         }
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
-        });
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
+          });
+        }
         const json = sub.toJSON();
         const res = await fetch('/api/push/subscribe', {
           method: 'POST',
@@ -604,13 +905,46 @@ export function MochiBoard({
         });
         if (!res.ok) throw new Error('Failed to register push subscription');
         setPushEnabled(true);
-        showToast('Lock-screen pings enabled 🔔');
+        showToast('Real phone alerts enabled 🔔');
+        await refreshPushStatus();
       }
     } catch {
       showToast('Could not update notification settings');
     } finally {
       setPushBusy(false);
     }
+  }
+
+  async function handleSendTestPush(): Promise<TestPushOutcome> {
+    const res = await notifyPartnerPush('nudge', 'Test ping from Mochi 🍡', {
+      onlySelf: true,
+      forceAlert: true,
+    });
+    await refreshPushStatus();
+
+    if (res.sent > 0) {
+      return {
+        ok: true,
+        sent: res.sent,
+        message: `Delivered to ${res.sent} device${res.sent === 1 ? '' : 's'}! Check your notification tray 🔔`,
+      };
+    }
+    return {
+      ok: false,
+      sent: 0,
+      message:
+        res.reason ||
+        'No active device received the test alert. Try toggling Notifications off and back on.',
+    };
+  }
+
+  async function handleUpdateNotificationPrefs(next: NotificationPrefs) {
+    setNotificationPrefs(next);
+    if (demoMode || !supabase) return;
+    await supabase
+      .from('room_members')
+      .update({ notification_prefs: next })
+      .eq('user_id', me.user_id);
   }
 
   async function handleUpdateProfile(displayName: string, avatarEmoji: string) {
@@ -638,10 +972,150 @@ export function MochiBoard({
     router.refresh();
   }
 
+  const enabledWidgets = useMemo(
+    () =>
+      [...widgetPrefs.widgets]
+        .filter((w) => w.enabled)
+        .sort((a, b) => a.order - b.order),
+    [widgetPrefs.widgets]
+  );
+
+  const hasPresenceWidget = enabledWidgets.some((w) => w.id === 'presence');
+
+  const layoutMode = useMemo(
+    () =>
+      resolveLayoutMode({
+        width: metrics.width,
+        height: metrics.height,
+        keyboardOpen: metrics.keyboardOpen,
+        enabledWidgetCount: enabledWidgets.length,
+        drawModeActive,
+      }),
+    [
+      drawModeActive,
+      enabledWidgets.length,
+      metrics.height,
+      metrics.keyboardOpen,
+      metrics.width,
+    ]
+  );
+
+  const renderWidget = (config: WidgetConfigItem) => {
+    switch (config.id) {
+      case 'presence':
+        return (
+          <PresenceHeader
+            key="presence"
+            me={me}
+            partner={partner}
+            inviteCode={room.invite_code}
+            pingCooldownSec={pingCooldownSec}
+            pingAnimating={pingAnimating}
+            onSendPing={handleSendPing}
+            onOpenArchive={handleOpenArchive}
+            onOpenCustomize={() => setCustomizeOpen(true)}
+            onOpenSettings={() => {
+              setSettingsOpen(true);
+              void refreshPushStatus();
+            }}
+            archiveCount={archive.length}
+            size={config.size}
+            surface={config.surface}
+            showTimestamp={config.options?.showTimestamp !== false}
+          />
+        );
+      case 'canvas':
+        return (
+          <LiveCanvas
+            key="canvas"
+            canvasState={canvasState}
+            me={me}
+            partner={partner}
+            demoMode={demoMode}
+            size={config.size}
+            surface={config.surface}
+            showDotGrid={config.options?.showDotGrid !== false}
+            forceDrawMode={initialAction === 'draw'}
+            onModeChange={(m) => setDrawModeActive(m === 'draw')}
+            onCommitState={handleCommitCanvas}
+            onBroadcastStroke={handleBroadcastStroke}
+            onUploadSticker={handleUploadSticker}
+            onSaveToFridge={handleSaveToFridge}
+            resolveStickerUrl={resolveStickerUrl}
+          />
+        );
+      case 'mini_note':
+        return (
+          <MiniNoteWidget
+            key="mini_note"
+            note={sharedWidgets.miniNote || null}
+            size={config.size}
+            surface={config.surface}
+            handwritingFont={config.options?.handwritingFont !== false}
+            autoFocusEdit={initialAction === 'note'}
+            onSaveNote={handleSaveMiniNote}
+          />
+        );
+      case 'status_pills':
+        return (
+          <StatusPills
+            key="status_pills"
+            presets={presets}
+            activeEmoji={me.status_emoji}
+            activeLabel={me.status_label}
+            accentColor={me.accent_color}
+            onSelectPreset={handleSelectPreset}
+            onAddPreset={handleAddPreset}
+            onDeletePreset={handleDeletePreset}
+            size={config.size}
+            surface={config.surface}
+            wrapLayout={config.options?.wrapLayout === true}
+          />
+        );
+      case 'daily_prompt':
+        return (
+          <DailyPromptCard
+            key="daily_prompt"
+            promptState={promptState}
+            me={me}
+            partner={partner}
+            onSubmitAnswer={handleSubmitPrompt}
+            size={config.size}
+            surface={config.surface}
+            showCategoryBadge={config.options?.showCategoryBadge !== false}
+            autoFocusInput={initialAction === 'prompt'}
+          />
+        );
+    }
+  };
+
+  const isMultiColumn =
+    layoutMode === 'tablet-grid' || layoutMode === 'split-landscape';
+
+  const presenceWidget = enabledWidgets.find((w) => w.id === 'presence');
+  const canvasWidget = enabledWidgets.find((w) => w.id === 'canvas');
+  const sideWidgets = enabledWidgets.filter(
+    (w) => w.id !== 'presence' && w.id !== 'canvas'
+  );
+
+  const containerMaxWidth =
+    layoutMode === 'tablet-grid'
+      ? 'max-w-4xl'
+      : layoutMode === 'split-landscape'
+      ? 'max-w-3xl'
+      : 'max-w-md';
+
+  const containerHeightClass =
+    layoutMode === 'single-fit'
+      ? 'min-h-[var(--app-vh)] h-[var(--app-vh)] overflow-y-auto'
+      : 'min-h-[var(--app-vh)] overflow-y-auto';
+
   return (
-    <main className="h-[100dvh] w-full max-w-md mx-auto flex flex-col justify-between px-3 pt-[max(0.65rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] gap-2.5 overflow-hidden relative">
+    <main
+      className={`w-full ${containerMaxWidth} ${containerHeightClass} mx-auto flex flex-col safe-area-page gap-[var(--board-gap)] relative`}
+    >
       {demoMode && (
-        <div className="flex items-center justify-between px-3 py-1 rounded-full bg-[#FFF8D6] border border-[#F2DC96] text-[11px] font-semibold text-[#6E5312] shrink-0">
+        <div className="flex items-center justify-between px-3 py-1.5 rounded-full bg-[#FFF8D6] border border-[#F2DC96] text-[11px] font-semibold text-[#6E5312] shrink-0">
           <span>Demo Mode · Interactive Preview</span>
           <Link href="/login" className="underline">
             Sign In / Pair
@@ -651,77 +1125,132 @@ export function MochiBoard({
 
       <InstallGuideBanner />
 
-      <PresenceHeader
-        me={me}
-        partner={partner}
-        inviteCode={room.invite_code}
-        pingCooldownSec={pingCooldownSec}
-        pingAnimating={pingAnimating}
-        onSendPing={handleSendPing}
-        onOpenArchive={handleOpenArchive}
-        onOpenSettings={() => setSettingsOpen(true)}
-        archiveCount={archive.length}
-      />
-
-      <LiveCanvas
-        canvasState={canvasState}
-        me={me}
-        partner={partner}
+      <PushPermissionBanner
         demoMode={demoMode}
-        onCommitState={handleCommitCanvas}
-        onBroadcastStroke={handleBroadcastStroke}
-        onUploadSticker={handleUploadSticker}
-        onSaveToFridge={handleSaveToFridge}
-        resolveStickerUrl={resolveStickerUrl}
+        pushEnabled={pushEnabled}
+        pushBusy={pushBusy}
+        capability={pushCapability}
+        onEnablePush={handleTogglePush}
       />
 
-      <div className="flex flex-col gap-2 shrink-0">
-        <StatusPills
-          presets={presets}
-          activeEmoji={me.status_emoji}
-          activeLabel={me.status_label}
-          accentColor={me.accent_color}
-          onSelectPreset={handleSelectPreset}
-          onAddPreset={handleAddPreset}
-          onDeletePreset={handleDeletePreset}
-        />
+      {!hasPresenceWidget && (
+        <div className="flex items-center justify-between px-3 py-1.5 rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] shrink-0">
+          <span className="text-xs font-bold text-[#2D2926]">🍡 {room.name}</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleOpenArchive}
+              aria-label="Open Fridge Archive"
+              className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
+            >
+              <Archive className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCustomizeOpen(true)}
+              aria-label="Customize Widgets"
+              className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
+            >
+              <LayoutGrid className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(true);
+                void refreshPushStatus();
+              }}
+              aria-label="Open Settings"
+              className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
-        <DailyPromptCard
-          promptState={promptState}
-          me={me}
-          partner={partner}
-          onSubmitAnswer={handleSubmitPrompt}
-        />
-      </div>
+      {isMultiColumn ? (
+        <div className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0">
+          {presenceWidget && renderWidget(presenceWidget)}
 
-      {/* Floating toast */}
+          <div className="flex-1 grid grid-cols-12 gap-[var(--board-gap)] items-stretch min-h-0">
+            {canvasWidget && (
+              <div
+                className={`${
+                  sideWidgets.length > 0 ? 'col-span-7' : 'col-span-12'
+                } flex flex-col min-h-[300px]`}
+              >
+                {renderWidget(canvasWidget)}
+              </div>
+            )}
+
+            {sideWidgets.length > 0 && (
+              <div
+                className={`${
+                  canvasWidget
+                    ? 'col-span-5 flex flex-col gap-[var(--board-gap)]'
+                    : 'col-span-12 grid grid-cols-2 gap-[var(--board-gap)] items-start'
+                }`}
+              >
+                {sideWidgets.map((w) => renderWidget(w))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0">
+          {enabledWidgets.map((w) => renderWidget(w))}
+        </div>
+      )}
+
       {toastMessage && (
-        <div className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold shadow-lg animate-float-heart whitespace-nowrap">
+        <div className="pointer-events-none fixed safe-area-toast left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold shadow-lg animate-float-heart whitespace-nowrap max-w-[90vw] truncate">
           {toastMessage}
         </div>
       )}
 
-      <FridgeArchiveSheet
-        open={archiveOpen}
-        onClose={() => setArchiveOpen(false)}
-        archive={archive}
-        journal={journal}
-        onDeleteArchive={handleDeleteArchive}
-      />
+      {archiveOpen && (
+        <FridgeArchiveSheet
+          open={archiveOpen}
+          onClose={() => setArchiveOpen(false)}
+          archive={archive}
+          journal={journal}
+          onDeleteArchive={handleDeleteArchive}
+        />
+      )}
 
-      <SettingsSheet
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        room={room}
-        me={me}
-        demoMode={demoMode}
-        pushEnabled={pushEnabled}
-        pushBusy={pushBusy}
-        onTogglePush={handleTogglePush}
-        onSendTestPush={() => notifyPartnerPush('nudge', 'Test ping from Mochi 🍡', true)}
-        onUpdateProfile={handleUpdateProfile}
-        onSignOut={handleSignOut}
-      />
+      {customizeOpen && (
+        <WidgetCustomizerSheet
+          open={customizeOpen}
+          onClose={() => setCustomizeOpen(false)}
+          prefs={widgetPrefs}
+          layoutMode={layoutMode}
+          demoMode={demoMode}
+          onChangePrefs={handleChangeWidgetPrefs}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsSheet
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          room={room}
+          me={me}
+          demoMode={demoMode}
+          pushEnabled={pushEnabled}
+          pushBusy={pushBusy}
+          pushCapability={pushCapability}
+          pushStatus={pushStatus}
+          notificationPrefs={notificationPrefs}
+          densityPreference={widgetPrefs.density}
+          onChangeDensity={handleChangeDensity}
+          onOpenCustomize={() => setCustomizeOpen(true)}
+          onTogglePush={handleTogglePush}
+          onSendTestPush={handleSendTestPush}
+          onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
+          onUpdateProfile={handleUpdateProfile}
+          onSignOut={handleSignOut}
+        />
+      )}
     </main>
   );
 }

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Caveat, Plus_Jakarta_Sans } from 'next/font/google';
+import { AdaptiveViewportProvider } from '@/components/AdaptiveViewportProvider';
 import './globals.css';
 
 const sans = Plus_Jakarta_Sans({
@@ -17,7 +18,7 @@ const hand = Caveat({
 export const metadata: Metadata = {
   title: 'Mochi — For Two',
   description:
-    'A private sticky-note canvas, 1-tap status board, haptic ping, and daily check-in built exclusively for two.',
+    'A private sticky-note canvas, 1-tap status board, pinned mini-note, haptic ping, and daily check-in built exclusively for two.',
   applicationName: 'Mochi',
   appleWebApp: {
     capable: true,
@@ -36,17 +37,16 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
+  interactiveWidget: 'resizes-content',
   themeColor: '#FAF7F2',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${sans.variable} ${hand.variable}`}>
-      <body className="min-h-[100dvh] bg-[#FAF7F2] text-[#2D2926] antialiased">
-        {children}
+      <body className="min-h-[var(--app-vh)] bg-[var(--mochi-bg)] text-[#2D2926] antialiased">
+        <AdaptiveViewportProvider>{children}</AdaptiveViewportProvider>
       </body>
     </html>
   );

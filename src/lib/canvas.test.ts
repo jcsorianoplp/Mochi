@@ -3,6 +3,7 @@ import {
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   clampStickerPosition,
+  computeCanvasViewport,
   denormalizePoint,
   getStrokeSvgPath,
   normalizePoint,
@@ -21,6 +22,29 @@ describe('canvas helpers', () => {
     const denorm = denormalizePoint(norm, 320, 240);
     expect(denorm.x).toBe(160);
     expect(denorm.y).toBe(120);
+  });
+
+  it('preserves 4:3 aspect ratio uniformly on tall portrait and wide landscape containers', () => {
+    // Tall phone container (400x600): drawWidth = 400, drawHeight = 300, offsetY = 150
+    const tall = computeCanvasViewport(400, 600);
+    expect(tall.scale).toBeCloseTo(0.4);
+    expect(tall.drawWidth).toBeCloseTo(400);
+    expect(tall.drawHeight).toBeCloseTo(300);
+    expect(tall.offsetX).toBeCloseTo(0);
+    expect(tall.offsetY).toBeCloseTo(150);
+
+    // Wide landscape container (800x300): drawWidth = 400, drawHeight = 300, offsetX = 200
+    const wide = computeCanvasViewport(800, 300);
+    expect(wide.scale).toBeCloseTo(0.4);
+    expect(wide.drawWidth).toBeCloseTo(400);
+    expect(wide.drawHeight).toBeCloseTo(300);
+    expect(wide.offsetX).toBeCloseTo(200);
+    expect(wide.offsetY).toBeCloseTo(0);
+
+    // A square 100x100 delta in logical coordinates maps to an equal pixel square on both
+    const p1 = denormalizePoint({ x: 400, y: 300 }, 400, 600);
+    const p2 = denormalizePoint({ x: 500, y: 400 }, 400, 600);
+    expect(p2.x - p1.x).toBeCloseTo(p2.y - p1.y);
   });
 
   it('clamps out-of-bounds pointer events safely', () => {

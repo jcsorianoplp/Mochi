@@ -20,21 +20,39 @@ import {
   PAPER_COLORS,
   clampStickerPosition,
   compressImageFile,
+  computeCanvasViewport,
   normalizePoint,
   popLastStroke,
   renderCanvasToContext,
 } from '@/lib/canvas';
 import { formatRelativeTime } from '@/lib/time';
-import type { CanvasPoint, CanvasState, CanvasSticker, CanvasStroke, RoomMember } from '@/types/mochi';
+import { WIDGET_SURFACE_META } from '@/lib/widgets';
+import type {
+  CanvasPoint,
+  CanvasState,
+  CanvasSticker,
+  CanvasStroke,
+  RoomMember,
+  WidgetSize,
+  WidgetSurface,
+} from '@/types/mochi';
 
 interface LiveCanvasProps {
   canvasState: CanvasState;
   me: RoomMember;
   partner: RoomMember | null;
   demoMode?: boolean;
-  onCommitState: (next: CanvasState) => void;
+  size?: WidgetSize;
+  surface?: WidgetSurface;
+  showDotGrid?: boolean;
+  forceDrawMode?: boolean;
+  onModeChange?: (mode: 'view' | 'draw') => void;
+  onCommitState: (next: CanvasState, reason?: 'stroke' | 'other') => void;
   onBroadcastStroke: (stroke: CanvasStroke) => void;
-  onUploadSticker: (file: Blob, stickerId: string) => Promise<{ path: string; signedUrl: string }>;
+  onUploadSticker: (
+    file: Blob,
+    stickerId: string
+  ) => Promise<{ path: string; signedUrl: string }>;
   onSaveToFridge: (pngBlob: Blob, dataUrl: string) => Promise<void>;
   resolveStickerUrl: (path: string) => Promise<string | null>;
 }
@@ -44,6 +62,11 @@ export function LiveCanvas({
   me,
   partner,
   demoMode = false,
+  size = 'standard',
+  surface = 'default',
+  showDotGrid = true,
+  forceDrawMode = false,
+  onModeChange,
   onCommitState,
   onBroadcastStroke,
   onUploadSticker,
@@ -59,6 +82,10 @@ export function LiveCanvas({
   const [confirmClear, setConfirmClear] = useState(false);
   const [activeStroke, setActiveStroke] = useState<CanvasStroke | null>(null);
   const [draggingStickerId, setDraggingStickerId] = useState<string | null>(null);
+  const [containerBox, setContainerBox] = useState<{ w: number; h: number }>({
+    w: 400,
+    h: 300,
+  });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -66,6 +93,20 @@ export function LiveCanvas({
   const loadedImagesRef = useRef<Record<string, HTMLImageElement>>({});
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const [, setImageRenderTick] = useState(0);
+
+  const surfaceMeta = WIDGET_SURFACE_META[surface] || WIDGET_SURFACE_META.default;
+
+  useEffect(() => {
+    if (forceDrawMode) {
+      setMode('draw');
+      onModeChange?.('draw');
+    }
+  }, [forceDrawMode, onModeChange]);
+
+  function updateMode(next: 'view' | 'draw') {
+    setMode(next);
+    onModeChange?.(next);
+  }
 
   // Load any sticker images referenced in canvasState
   useEffect(() => {
@@ -103,6 +144,12 @@ export function LiveCanvas({
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
+    setContainerBox((prev) =>
+      Math.abs(prev.w - rect.width) < 1 && Math.abs(prev.h - rect.height) < 1
+        ? prev
+        : { w: rect.width, h: rect.height }
+    );
+
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const targetW = Math.round(rect.width * dpr);
     const targetH = Math.round(rect.height * dpr);
@@ -129,9 +176,9 @@ export function LiveCanvas({
         stickers: canvasState.stickers,
       },
       loadedImagesRef.current,
-      true
+      showDotGrid
     );
-  }, [activeStroke, canvasState]);
+  }, [activeStroke, canvasState, showDotGrid]);
 
   useEffect(() => {
     redraw();
@@ -196,18 +243,21 @@ export function LiveCanvas({
       updated_by: me.user_id,
       updated_at: new Date().toISOString(),
     };
-    onCommitState(nextState);
+    onCommitState(nextState, 'stroke');
     onBroadcastStroke(completed);
   }
 
   function handleUndo() {
     if (canvasState.strokes.length === 0) return;
-    onCommitState({
-      ...canvasState,
-      strokes: popLastStroke(canvasState.strokes),
-      updated_by: me.user_id,
-      updated_at: new Date().toISOString(),
-    });
+    onCommitState(
+      {
+        ...canvasState,
+        strokes: popLastStroke(canvasState.strokes),
+        updated_by: me.user_id,
+        updated_at: new Date().toISOString(),
+      },
+      'other'
+    );
   }
 
   function handleClear() {
@@ -217,24 +267,30 @@ export function LiveCanvas({
       return;
     }
     setConfirmClear(false);
-    onCommitState({
-      ...canvasState,
-      strokes: [],
-      stickers: [],
-      updated_by: me.user_id,
-      updated_at: new Date().toISOString(),
-    });
+    onCommitState(
+      {
+        ...canvasState,
+        strokes: [],
+        stickers: [],
+        updated_by: me.user_id,
+        updated_at: new Date().toISOString(),
+      },
+      'other'
+    );
   }
 
   function handleCyclePaper() {
     const idx = PAPER_COLORS.findIndex((p) => p.value === canvasState.paper_color);
     const nextColor = PAPER_COLORS[(idx + 1) % PAPER_COLORS.length].value;
-    onCommitState({
-      ...canvasState,
-      paper_color: nextColor,
-      updated_by: me.user_id,
-      updated_at: new Date().toISOString(),
-    });
+    onCommitState(
+      {
+        ...canvasState,
+        paper_color: nextColor,
+        updated_by: me.user_id,
+        updated_at: new Date().toISOString(),
+      },
+      'other'
+    );
   }
 
   async function handleStickerSelected(e: React.ChangeEvent<HTMLInputElement>) {
@@ -277,24 +333,30 @@ export function LiveCanvas({
         rotation: Math.round((Math.random() - 0.5) * 10),
       });
 
-      onCommitState({
-        ...canvasState,
-        stickers: [...canvasState.stickers, sticker],
-        updated_by: me.user_id,
-        updated_at: new Date().toISOString(),
-      });
+      onCommitState(
+        {
+          ...canvasState,
+          stickers: [...canvasState.stickers, sticker],
+          updated_by: me.user_id,
+          updated_at: new Date().toISOString(),
+        },
+        'stroke'
+      );
     } finally {
       setUploadingSticker(false);
     }
   }
 
   function handleRemoveSticker(stickerId: string) {
-    onCommitState({
-      ...canvasState,
-      stickers: canvasState.stickers.filter((s) => s.id !== stickerId),
-      updated_by: me.user_id,
-      updated_at: new Date().toISOString(),
-    });
+    onCommitState(
+      {
+        ...canvasState,
+        stickers: canvasState.stickers.filter((s) => s.id !== stickerId),
+        updated_by: me.user_id,
+        updated_at: new Date().toISOString(),
+      },
+      'other'
+    );
   }
 
   async function handleSaveFridge() {
@@ -312,7 +374,7 @@ export function LiveCanvas({
         CANVAS_HEIGHT,
         canvasState,
         loadedImagesRef.current,
-        true
+        showDotGrid
       );
 
       const dataUrl = exportCanvas.toDataURL('image/png');
@@ -329,15 +391,32 @@ export function LiveCanvas({
     }
   }
 
+  const heightClass =
+    size === 'compact'
+      ? 'min-h-[205px] max-h-[300px]'
+      : size === 'expanded'
+      ? 'min-h-[320px]'
+      : 'min-h-[245px]';
+
+  const vp = computeCanvasViewport(containerBox.w, containerBox.h);
+
   return (
-    <section className="flex-1 min-h-[250px] flex flex-col bg-[#FFFDF9] border border-[#EAE2D6] rounded-[26px] shadow-[0_14px_32px_-18px_rgba(45,41,38,0.18)] overflow-hidden relative">
+    <section
+      style={{
+        backgroundColor: surfaceMeta.bg,
+        borderColor: surfaceMeta.border,
+      }}
+      className={`flex-1 flex flex-col border rounded-[26px] shadow-[0_14px_32px_-18px_rgba(45,41,38,0.18)] overflow-hidden relative ${heightClass}`}
+    >
       {/* Top sticky-note bar */}
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-[#EAE2D6]/70 bg-[#FAF7F2]/70 shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[#EAE2D6]/70 bg-[#FAF7F2]/75 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#F4A5AE] ring-2 ring-[#F4A5AE]/30 shrink-0" />
-          <div className="min-w-0">
-            <span className="text-xs font-bold text-[#2D2926]">Fridge Sticky Note</span>
-            <span className="text-[11px] text-[#7C726A] ml-1.5 truncate">
+          <div className="min-w-0 flex items-baseline gap-1.5 truncate">
+            <span className="text-xs font-bold text-[#2D2926] shrink-0">
+              Fridge Sticky Note
+            </span>
+            <span className="text-[11px] text-[#7C726A] truncate">
               · {getUpdatedByLabel()}
             </span>
           </div>
@@ -347,9 +426,11 @@ export function LiveCanvas({
         <div className="inline-flex p-0.5 rounded-full bg-[#EAE2D6]/70 shrink-0">
           <button
             type="button"
-            onClick={() => setMode('view')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
-              mode === 'view' ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs' : 'text-[#7C726A]'
+            onClick={() => updateMode('view')}
+            className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
+              mode === 'view'
+                ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs'
+                : 'text-[#7C726A]'
             }`}
           >
             <Eye className="w-3 h-3" />
@@ -357,9 +438,11 @@ export function LiveCanvas({
           </button>
           <button
             type="button"
-            onClick={() => setMode('draw')}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
-              mode === 'draw' ? 'bg-[#2D2926] text-[#FAF7F2] shadow-2xs' : 'text-[#7C726A]'
+            onClick={() => updateMode('draw')}
+            className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 transition ${
+              mode === 'draw'
+                ? 'bg-[#2D2926] text-[#FAF7F2] shadow-2xs'
+                : 'text-[#7C726A]'
             }`}
           >
             <Pencil className="w-3 h-3" />
@@ -385,13 +468,14 @@ export function LiveCanvas({
           }`}
         />
 
-        {/* Sticker drag handles in Draw Mode */}
+        {/* Uniform-scaled sticker drag handles in Draw Mode */}
         {mode === 'draw' &&
           canvasState.stickers.map((sticker) => {
-            const leftPct = (sticker.x / CANVAS_WIDTH) * 100;
-            const topPct = (sticker.y / CANVAS_HEIGHT) * 100;
-            const widthPct = (sticker.width / CANVAS_WIDTH) * 100;
-            const heightPct = (sticker.height / CANVAS_HEIGHT) * 100;
+            const leftPx = vp.offsetX + sticker.x * vp.scale;
+            const topPx = vp.offsetY + sticker.y * vp.scale;
+            const widthPx = sticker.width * vp.scale;
+            const heightPx = sticker.height * vp.scale;
+
             return (
               <div
                 key={sticker.id}
@@ -419,21 +503,24 @@ export function LiveCanvas({
                     x: norm.x - dragOffsetRef.current.dx,
                     y: norm.y - dragOffsetRef.current.dy,
                   });
-                  onCommitState({
-                    ...canvasState,
-                    stickers: canvasState.stickers.map((s) =>
-                      s.id === sticker.id ? moved : s
-                    ),
-                    updated_by: me.user_id,
-                    updated_at: new Date().toISOString(),
-                  });
+                  onCommitState(
+                    {
+                      ...canvasState,
+                      stickers: canvasState.stickers.map((s) =>
+                        s.id === sticker.id ? moved : s
+                      ),
+                      updated_by: me.user_id,
+                      updated_at: new Date().toISOString(),
+                    },
+                    'other'
+                  );
                 }}
                 onPointerUp={() => setDraggingStickerId(null)}
                 style={{
-                  left: `${leftPct}%`,
-                  top: `${topPct}%`,
-                  width: `${widthPct}%`,
-                  height: `${heightPct}%`,
+                  left: `${leftPx}px`,
+                  top: `${topPx}px`,
+                  width: `${widthPx}px`,
+                  height: `${heightPx}px`,
                 }}
                 className="absolute border border-dashed border-[#E46E7D]/80 rounded-lg cursor-grab active:cursor-grabbing touch-none"
               >
@@ -444,9 +531,9 @@ export function LiveCanvas({
                     handleRemoveSticker(sticker.id);
                   }}
                   aria-label="Remove sticker"
-                  className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-[#2D2926] text-white flex items-center justify-center shadow-xs"
+                  className="absolute -top-3 -right-3 w-7 h-7 rounded-full bg-[#2D2926] text-white flex items-center justify-center shadow-xs"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             );
@@ -467,12 +554,12 @@ export function LiveCanvas({
           )}
       </div>
 
-      {/* Draw Toolbar */}
+      {/* Draw Toolbar (scroll-safe on narrow phones + 40px touch hit targets) */}
       {mode === 'draw' && (
         <div className="px-3 py-2 border-t border-[#EAE2D6]/80 bg-[#FAF7F2] flex flex-col gap-2 shrink-0">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
             {/* Colors + Eraser */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 shrink-0">
               {INK_COLORS.map((color) => (
                 <button
                   key={color.value}
@@ -482,37 +569,41 @@ export function LiveCanvas({
                     setInkColor(color.value);
                     setIsEraser(false);
                   }}
-                  className={`w-6 h-6 rounded-full border-2 transition ${
-                    !isEraser && inkColor === color.value
-                      ? 'border-[#2D2926] scale-110'
-                      : 'border-white shadow-2xs'
-                  }`}
-                  style={{ backgroundColor: color.value }}
-                />
+                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+                >
+                  <span
+                    className={`w-6 h-6 rounded-full border-2 block transition ${
+                      !isEraser && inkColor === color.value
+                        ? 'border-[#2D2926] scale-110'
+                        : 'border-white shadow-2xs'
+                    }`}
+                    style={{ backgroundColor: color.value }}
+                  />
+                </button>
               ))}
               <button
                 type="button"
                 onClick={() => setIsEraser((v) => !v)}
                 aria-label="Eraser"
-                className={`p-1.5 rounded-xl border text-xs transition ${
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 transition ${
                   isEraser
                     ? 'bg-[#2D2926] text-white border-[#2D2926]'
                     : 'bg-[#FFFDF9] text-[#2D2926] border-[#EAE2D6]'
                 }`}
               >
-                <Eraser className="w-3.5 h-3.5" />
+                <Eraser className="w-4 h-4" />
               </button>
             </div>
 
             {/* Brush sizes */}
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               {BRUSH_SIZES.map((b) => (
                 <button
                   key={b.name}
                   type="button"
                   aria-label={`${b.name} brush`}
                   onClick={() => setBrushSize(b.value)}
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center border transition ${
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border transition ${
                     brushSize === b.value
                       ? 'bg-[#2D2926] border-[#2D2926]'
                       : 'bg-[#FFFDF9] border-[#EAE2D6]'
@@ -532,13 +623,13 @@ export function LiveCanvas({
           </div>
 
           {/* Action buttons */}
-          <div className="flex items-center justify-between gap-1.5">
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleUndo}
                 disabled={canvasState.strokes.length === 0}
-                className="px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center gap-1 disabled:opacity-45"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center gap-1 disabled:opacity-45"
               >
                 <Undo2 className="w-3.5 h-3.5" />
                 Undo
@@ -547,18 +638,20 @@ export function LiveCanvas({
                 type="button"
                 onClick={handleCyclePaper}
                 title="Change sticky note tint"
-                className="p-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[#2D2926]"
+                aria-label="Change sticky note tint"
+                className="w-9 h-9 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[#2D2926] flex items-center justify-center"
               >
-                <Palette className="w-3.5 h-3.5" />
+                <Palette className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingSticker}
                 title="Add photo sticker"
-                className="p-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[#2D2926] disabled:opacity-50"
+                aria-label="Add photo sticker"
+                className="w-9 h-9 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[#2D2926] flex items-center justify-center disabled:opacity-50"
               >
-                <ImagePlus className="w-3.5 h-3.5" />
+                <ImagePlus className="w-4 h-4" />
               </button>
               <input
                 ref={fileInputRef}
@@ -570,7 +663,8 @@ export function LiveCanvas({
               <button
                 type="button"
                 onClick={handleClear}
-                className={`px-2 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition ${
+                aria-label="Clear canvas"
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1 transition ${
                   confirmClear
                     ? 'bg-[#E46E7D] text-white border-[#E46E7D]'
                     : 'bg-[#FFFDF9] text-[#7C726A] border-[#EAE2D6]'
@@ -585,7 +679,7 @@ export function LiveCanvas({
               type="button"
               onClick={handleSaveFridge}
               disabled={savingFridge}
-              className="px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition disabled:opacity-60"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition disabled:opacity-60"
             >
               <BookmarkPlus className="w-3.5 h-3.5 text-[#F4A5AE]" />
               {savingFridge ? 'Saving...' : 'Save to Fridge'}

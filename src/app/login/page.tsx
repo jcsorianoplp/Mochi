@@ -53,7 +53,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-[100dvh] bg-[#FAF7F2] flex flex-col items-center justify-center px-5 py-8">
+    <main className="min-h-[var(--app-vh)] bg-[var(--mochi-bg)] flex flex-col items-center justify-center safe-area-page py-8">
       <div className="w-full max-w-sm">
         <div className="text-center mb-6">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-[#FFFDF9] border border-[#EAE2D6] shadow-sm text-3xl mb-3">
@@ -73,7 +73,7 @@ export default function LoginPage() {
                 setMode('signin');
                 setError(null);
               }}
-              className={`py-2 text-xs font-semibold rounded-xl transition ${
+              className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl transition ${
                 mode === 'signin'
                   ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
                   : 'text-[#7C726A]'
@@ -87,7 +87,7 @@ export default function LoginPage() {
                 setMode('signup');
                 setError(null);
               }}
-              className={`py-2 text-xs font-semibold rounded-xl transition ${
+              className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl transition ${
                 mode === 'signup'
                   ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
                   : 'text-[#7C726A]'
@@ -110,7 +110,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
                 />
               </div>
             </div>
@@ -128,7 +128,7 @@ export default function LoginPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 6 characters"
-                  className="w-full pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
                 />
               </div>
             </div>
@@ -148,7 +148,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-3 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60"
+              className="w-full min-h-[46px] py-3 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-sm font-semibold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.99] transition disabled:opacity-60"
             >
               {loading
                 ? 'One moment...'
@@ -163,7 +163,7 @@ export default function LoginPage() {
         <div className="mt-4 text-center">
           <Link
             href="/?demo=1"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] transition shadow-2xs"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-full bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] transition shadow-2xs"
           >
             <Sparkles className="w-3.5 h-3.5 text-[#E46E7D]" />
             Try Interactive Demo (No Account Needed)

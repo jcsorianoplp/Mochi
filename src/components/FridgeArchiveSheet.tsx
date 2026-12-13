@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { BookOpen, Download, Image as ImageIcon, Trash2, X } from 'lucide-react';
+import { BookOpen, Download, Image as ImageIcon, Trash2 } from 'lucide-react';
+import { AdaptiveSheet } from '@/components/AdaptiveSheet';
 import { formatRelativeTime } from '@/lib/time';
 import type { DoodleArchiveItem, PromptJournalEntry } from '@/types/mochi';
 
@@ -23,19 +24,23 @@ export function FridgeArchiveSheet({
   const [tab, setTab] = useState<'fridge' | 'journal'>('fridge');
   const [selectedItem, setSelectedItem] = useState<DoodleArchiveItem | null>(null);
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-50 bg-[#2D2926]/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full max-w-md bg-[#FAF7F2] border border-[#EAE2D6] rounded-t-3xl sm:rounded-3xl shadow-2xl h-[85dvh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-[#EAE2D6] bg-[#FFFDF9]">
-          <div className="flex items-center gap-1.5 bg-[#F3ECE2] p-1 rounded-2xl">
+    <>
+      <AdaptiveSheet
+        open={open}
+        onClose={onClose}
+        title="Fridge Archive & Journal"
+        maxWidthClass="max-w-md sm:max-w-xl"
+        fixedHeight
+        headerSlot={
+          <div className="flex items-center gap-1.5 bg-[#F3ECE2] p-1 rounded-2xl w-fit">
             <button
               type="button"
               onClick={() => setTab('fridge')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
-                tab === 'fridge' ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs' : 'text-[#7C726A]'
+                tab === 'fridge'
+                  ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs'
+                  : 'text-[#7C726A]'
               }`}
             >
               <ImageIcon className="w-3.5 h-3.5" />
@@ -45,28 +50,21 @@ export function FridgeArchiveSheet({
               type="button"
               onClick={() => setTab('journal')}
               className={`px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
-                tab === 'journal' ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs' : 'text-[#7C726A]'
+                tab === 'journal'
+                  ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs'
+                  : 'text-[#7C726A]'
               }`}
             >
               <BookOpen className="w-3.5 h-3.5" />
               Journal ({journal.length})
             </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Archive"
-            className="p-2 rounded-full bg-[#FAF7F2] text-[#7C726A] hover:text-[#2D2926]"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4">
+        }
+      >
+        <div className="p-4">
           {tab === 'fridge' ? (
             archive.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-6 py-12">
+              <div className="flex flex-col items-center justify-center text-center px-6 py-12">
                 <span className="text-4xl mb-2">🧲</span>
                 <p className="text-sm font-bold text-[#2D2926]">Your Fridge is empty</p>
                 <p className="text-xs text-[#7C726A] mt-1">
@@ -75,7 +73,7 @@ export function FridgeArchiveSheet({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {archive.map((item) => (
                   <div
                     key={item.id}
@@ -87,6 +85,7 @@ export function FridgeArchiveSheet({
                       className="aspect-[4/3] rounded-xl overflow-hidden bg-[#FAF7F2] border border-[#EAE2D6]/60 mb-2"
                     >
                       {item.signedUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={item.signedUrl}
                           alt={item.caption || 'Saved Mochi doodle'}
@@ -108,7 +107,7 @@ export function FridgeArchiveSheet({
                             href={item.signedUrl}
                             download={`mochi-${item.created_at.slice(0, 10)}.png`}
                             aria-label="Download doodle"
-                            className="p-1 text-[#7C726A] hover:text-[#2D2926]"
+                            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#7C726A] hover:text-[#2D2926]"
                           >
                             <Download className="w-3.5 h-3.5" />
                           </a>
@@ -117,7 +116,7 @@ export function FridgeArchiveSheet({
                           type="button"
                           onClick={() => onDeleteArchive(item)}
                           aria-label="Delete saved doodle"
-                          className="p-1 text-[#7C726A] hover:text-[#C74B5B]"
+                          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#7C726A] hover:text-[#C74B5B]"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -128,7 +127,7 @@ export function FridgeArchiveSheet({
               </div>
             )
           ) : journal.length === 0 ? (
-            <div className="h-full flex flex-col items-center justify-center text-center px-6 py-12">
+            <div className="flex flex-col items-center justify-center text-center px-6 py-12">
               <span className="text-4xl mb-2">📖</span>
               <p className="text-sm font-bold text-[#2D2926]">No revealed answers yet</p>
               <p className="text-xs text-[#7C726A] mt-1">
@@ -166,7 +165,7 @@ export function FridgeArchiveSheet({
             </div>
           )}
         </div>
-      </div>
+      </AdaptiveSheet>
 
       {/* Lightbox */}
       {selectedItem && selectedItem.signedUrl && (
@@ -178,6 +177,7 @@ export function FridgeArchiveSheet({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md bg-[#FFFDF9] rounded-3xl p-3 shadow-2xl"
           >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={selectedItem.signedUrl}
               alt="Saved Mochi doodle"
@@ -190,7 +190,7 @@ export function FridgeArchiveSheet({
               <button
                 type="button"
                 onClick={() => setSelectedItem(null)}
-                className="px-3 py-1.5 rounded-xl bg-[#2D2926] text-white text-xs font-semibold"
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#2D2926] text-white text-xs font-semibold"
               >
                 Close
               </button>
@@ -198,6 +198,6 @@ export function FridgeArchiveSheet({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

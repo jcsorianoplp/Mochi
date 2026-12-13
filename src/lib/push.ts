@@ -7,6 +7,9 @@ export interface MochiPushPayload {
   url: string;
   tag: string;
   vibrate: number[];
+  kind: PingKind;
+  forceAlert?: boolean;
+  timestamp?: number;
 }
 
 export interface StoredSubscription {
@@ -15,46 +18,78 @@ export interface StoredSubscription {
   auth: string;
 }
 
+export interface PushSendResult {
+  sent: number;
+  expired: number;
+  failed: number;
+}
+
 export function buildPushPayload(
   kind: PingKind,
   senderName: string,
-  detail?: string
+  detail?: string,
+  options?: { forceAlert?: boolean }
 ): MochiPushPayload {
   const safeName = senderName.trim() || 'Your partner';
   const cleanDetail = detail?.trim();
+  const forceAlert = options?.forceAlert === true;
+  const timestamp = Date.now();
 
   switch (kind) {
     case 'nudge':
       return {
+        kind,
         title: `${safeName} is thinking of you`,
         body: cleanDetail || 'Sent you a gentle squeeze on Mochi 🍡',
         url: '/',
         tag: 'mochi-nudge',
         vibrate: [80, 50, 80, 50, 180],
+        forceAlert,
+        timestamp,
       };
     case 'status':
       return {
+        kind,
         title: `${safeName} updated their status`,
         body: cleanDetail || 'Check Mochi for their latest status ✨',
         url: '/',
         tag: 'mochi-status',
         vibrate: [60, 40, 60],
+        forceAlert,
+        timestamp,
       };
     case 'doodle':
       return {
+        kind,
         title: `New doodle from ${safeName}`,
         body: cleanDetail || 'Updated your shared sticky note 🎨',
-        url: '/',
+        url: '/?action=draw',
         tag: 'mochi-doodle',
         vibrate: [60, 40, 100],
+        forceAlert,
+        timestamp,
       };
     case 'prompt':
       return {
+        kind,
         title: `${safeName} answered today's prompt`,
         body: cleanDetail || 'Reply to reveal both answers ✨',
-        url: '/',
+        url: '/?action=prompt',
         tag: 'mochi-prompt',
         vibrate: [70, 50, 70],
+        forceAlert,
+        timestamp,
+      };
+    case 'note':
+      return {
+        kind,
+        title: `Pinned note from ${safeName}`,
+        body: cleanDetail || 'Left a new Pinned Mini-Note on Mochi 📌',
+        url: '/?action=note',
+        tag: 'mochi-note',
+        vibrate: [60, 40, 80],
+        forceAlert,
+        timestamp,
       };
   }
 }
@@ -77,7 +112,7 @@ export async function sendPushToSubscriptions(
   subscriptions: StoredSubscription[],
   payload: MochiPushPayload,
   onExpiredEndpoint: (endpoint: string) => Promise<void>
-): Promise<{ sent: number; expired: number; failed: number }> {
+): Promise<PushSendResult> {
   if (!isVapidConfigured() || subscriptions.length === 0) {
     return { sent: 0, expired: 0, failed: 0 };
   }
@@ -100,7 +135,12 @@ export async function sendPushToSubscriptions(
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          JSON.stringify(payload)
+          JSON.stringify(payload),
+          {
+            TTL: 86400,
+            urgency: 'high',
+            topic: payload.tag.slice(0, 32),
+          }
         );
         sent += 1;
       } catch (err) {

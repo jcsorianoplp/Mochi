@@ -1,4 +1,6 @@
 import { getLocalDateString, pickDemoPrompt } from '@/lib/prompts';
+import { getDefaultWidgetPreferences } from '@/lib/widgets';
+import { DEFAULT_NOTIFICATION_PREFS } from '@/lib/notifications';
 import type {
   CanvasState,
   DailyPromptState,
@@ -26,6 +28,14 @@ export function createDemoBundle() {
     name: 'Our Mochi',
     timezone: 'Asia/Manila',
     created_at: now.toISOString(),
+    shared_widgets: {
+      miniNote: {
+        text: 'Pick up strawberry milk & oat matcha on the way home 🍓🍵',
+        updated_by: DEMO_PARTNER_ID,
+        updated_by_name: 'Mina',
+        updated_at: fiveMinsAgo,
+      },
+    },
   };
 
   const me: RoomMember = {
@@ -39,6 +49,8 @@ export function createDemoBundle() {
     status_updated_at: twelveMinsAgo,
     last_pinged_at: null,
     joined_at: now.toISOString(),
+    widget_preferences: getDefaultWidgetPreferences(),
+    notification_prefs: { ...DEFAULT_NOTIFICATION_PREFS },
   };
 
   const partner: RoomMember = {
@@ -52,6 +64,8 @@ export function createDemoBundle() {
     status_updated_at: fiveMinsAgo,
     last_pinged_at: null,
     joined_at: now.toISOString(),
+    widget_preferences: getDefaultWidgetPreferences(),
+    notification_prefs: { ...DEFAULT_NOTIFICATION_PREFS },
   };
 
   const presets: StatusPreset[] = [
