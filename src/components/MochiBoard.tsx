@@ -8,7 +8,7 @@ import { Archive, LayoutGrid, Settings } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { createDemoBundle } from '@/lib/demo-data';
 import { resolveLayoutMode } from '@/lib/viewport';
-import { computeRemindAt } from '@/lib/tasks';
+import { computeRemindAt, getDueUrgency } from '@/lib/tasks';
 import {
   loadCachedWidgetPreferences,
   normalizeSharedWidgets,
@@ -35,6 +35,7 @@ import {
 import { InstallGuideBanner } from '@/components/InstallGuideBanner';
 import { PushPermissionBanner } from '@/components/PushPermissionBanner';
 import { AppUpdateBanner } from '@/components/AppUpdateBanner';
+import { BottomNavBar, type MochiAppTab } from '@/components/BottomNavBar';
 import {
   downloadAndInstallAndroidUpdate,
   fetchLatestAndroidRelease,
@@ -150,6 +151,9 @@ export function MochiBoard({
   const [customizeInitialTab, setCustomizeInitialTab] = useState<
     'widgets' | 'display' | 'homescreen'
   >(initialAction === 'widgets' ? 'homescreen' : 'widgets');
+  const [activeTab, setActiveTab] = useState<MochiAppTab>(
+    initialAction === 'tasks' ? 'tasks' : 'board'
+  );
   const [drawModeActive, setDrawModeActive] = useState(initialAction === 'draw');
 
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -1256,6 +1260,28 @@ export function MochiBoard({
     void refreshPushStatus();
   }, [refreshPushStatus]);
 
+  const handleChangeTab = useCallback((nextTab: MochiAppTab) => {
+    setActiveTab(nextTab);
+    if (nextTab === 'tasks') {
+      setDrawModeActive(false);
+    }
+  }, []);
+
+  const handleClearCompletedTasks = useCallback(async () => {
+    setTasks((prev) => prev.filter((t) => !t.completed));
+    if (demoMode || !supabase) {
+      showToast('Cleared completed tasks');
+      return;
+    }
+    await supabase
+      .from('shared_tasks')
+      .delete()
+      .eq('room_id', room.id)
+      .eq('completed', true);
+    showToast('Cleared completed tasks');
+    void refreshNativeAndroidWidgets();
+  }, [demoMode, room.id, showToast, supabase]);
+
   async function handleTogglePush() {
     if (demoMode || typeof window === 'undefined') return;
     if (!pushEnabled && pushCapability === 'ios-needs-homescreen') {
@@ -1381,15 +1407,34 @@ export function MochiBoard({
     router.refresh();
   }
 
-  const enabledWidgets = useMemo(
+  const boardWidgets = useMemo(
     () =>
       [...widgetPrefs.widgets]
-        .filter((w) => w.enabled)
+        .filter((w) => w.enabled && w.id !== 'task_tracker')
         .sort((a, b) => a.order - b.order),
     [widgetPrefs.widgets]
   );
 
-  const hasPresenceWidget = enabledWidgets.some((w) => w.id === 'presence');
+  const taskTabConfig = useMemo(
+    () => widgetPrefs.widgets.find((w) => w.id === 'task_tracker'),
+    [widgetPrefs.widgets]
+  );
+
+  const { openTaskCount, overdueTaskCount } = useMemo(() => {
+    const now = new Date();
+    let open = 0;
+    let overdue = 0;
+    for (const t of tasks) {
+      if (t.completed) continue;
+      open += 1;
+      if (getDueUrgency(t.due_at, false, now) === 'overdue') {
+        overdue += 1;
+      }
+    }
+    return { openTaskCount: open, overdueTaskCount: overdue };
+  }, [tasks]);
+
+  const hasPresenceWidget = boardWidgets.some((w) => w.id === 'presence');
 
   const layoutMode = useMemo(
     () =>
@@ -1397,12 +1442,12 @@ export function MochiBoard({
         width: metrics.width,
         height: metrics.height,
         keyboardOpen: metrics.keyboardOpen,
-        enabledWidgetCount: enabledWidgets.length,
+        enabledWidgetCount: boardWidgets.length,
         drawModeActive,
       }),
     [
+      boardWidgets.length,
       drawModeActive,
-      enabledWidgets.length,
       metrics.height,
       metrics.keyboardOpen,
       metrics.width,
@@ -1479,51 +1524,36 @@ export function MochiBoard({
           />
         );
       case 'task_tracker':
-        return (
-          <TaskTrackerWidget
-            key="task_tracker"
-            tasks={tasks}
-            roomName={room.name}
-            meName={me.display_name}
-            partnerName={partner?.display_name || null}
-            demoMode={demoMode}
-            size={config.size}
-            surface={config.surface}
-            showCompletedCount={config.options?.showCompletedCount !== false}
-            autoOpenAdd={initialAction === 'tasks'}
-            onCreateTask={handleCreateTask}
-            onUpdateTask={handleUpdateTask}
-            onToggleTask={handleToggleTask}
-            onDeleteTask={handleDeleteTask}
-          />
-        );
+        return null;
     }
   };
 
   const isMultiColumn =
-    layoutMode === 'tablet-grid' || layoutMode === 'split-landscape';
+    activeTab === 'board' &&
+    (layoutMode === 'tablet-grid' || layoutMode === 'split-landscape');
 
-  const presenceWidget = enabledWidgets.find((w) => w.id === 'presence');
-  const canvasWidget = enabledWidgets.find((w) => w.id === 'canvas');
-  const sideWidgets = enabledWidgets.filter(
+  const presenceWidget = boardWidgets.find((w) => w.id === 'presence');
+  const canvasWidget = boardWidgets.find((w) => w.id === 'canvas');
+  const sideWidgets = boardWidgets.filter(
     (w) => w.id !== 'presence' && w.id !== 'canvas'
   );
 
   const containerMaxWidth =
-    layoutMode === 'tablet-grid'
+    activeTab === 'tasks'
+      ? layoutMode === 'tablet-grid' || layoutMode === 'split-landscape'
+        ? 'max-w-xl'
+        : 'max-w-md'
+      : layoutMode === 'tablet-grid'
       ? 'max-w-4xl'
       : layoutMode === 'split-landscape'
       ? 'max-w-3xl'
       : 'max-w-md';
 
-  const containerHeightClass =
-    layoutMode === 'single-fit'
-      ? 'min-h-[var(--app-vh)] h-[var(--app-vh)] overflow-y-auto'
-      : 'min-h-[var(--app-vh)] overflow-y-auto';
+  const containerHeightClass = 'min-h-[var(--app-vh)] overflow-y-auto';
 
   return (
     <main
-      className={`w-full ${containerMaxWidth} ${containerHeightClass} mx-auto flex flex-col safe-area-page gap-[var(--board-gap)] relative`}
+      className={`w-full ${containerMaxWidth} ${containerHeightClass} mx-auto flex flex-col safe-area-page-nav gap-[var(--board-gap)] relative`}
     >
       {demoMode && (
         <div className="flex items-center justify-between px-3 py-1.5 rounded-full bg-[#FFF8D6] border border-[#F2DC96] text-[11px] font-semibold text-[#6E5312] shrink-0">
@@ -1557,71 +1587,134 @@ export function MochiBoard({
         onEnablePush={handleTogglePush}
       />
 
-      {!hasPresenceWidget && (
-        <div className="flex items-center justify-between px-3 py-1.5 rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] shrink-0">
-          <span className="text-xs font-bold text-[#2D2926]">🍡 {room.name}</span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleOpenArchive}
-              aria-label="Open Fridge Archive"
-              className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
-            >
-              <Archive className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenCustomize}
-              aria-label="Customize Widgets"
-              className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
-            >
-              <LayoutGrid className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenSettings}
-              aria-label="Open Settings"
-              className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {isMultiColumn ? (
-        <div className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0">
-          {presenceWidget && renderWidget(presenceWidget)}
-
-          <div className="flex-1 grid grid-cols-12 gap-[var(--board-gap)] items-stretch min-h-0">
-            {canvasWidget && (
-              <div
-                className={`${
-                  sideWidgets.length > 0 ? 'col-span-7' : 'col-span-12'
-                } flex flex-col min-h-[300px]`}
-              >
-                {renderWidget(canvasWidget)}
+      {activeTab === 'board' ? (
+        <div key="tab-board" className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0 animate-panel-reveal">
+          {!hasPresenceWidget && (
+            <div className="flex items-center justify-between px-3 py-1.5 rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] shrink-0">
+              <span className="text-xs font-bold text-[#2D2926]">🍡 {room.name}</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleOpenArchive}
+                  aria-label="Open Fridge Archive"
+                  className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
+                >
+                  <Archive className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenCustomize}
+                  aria-label="Customize Widgets"
+                  className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenSettings}
+                  aria-label="Open Settings"
+                  className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
               </div>
-            )}
+            </div>
+          )}
 
-            {sideWidgets.length > 0 && (
-              <div
-                className={`${
-                  canvasWidget
-                    ? 'col-span-5 flex flex-col gap-[var(--board-gap)]'
-                    : 'col-span-12 grid grid-cols-2 gap-[var(--board-gap)] items-start'
-                }`}
-              >
-                {sideWidgets.map((w) => renderWidget(w))}
+          {isMultiColumn ? (
+            <div className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0">
+              {presenceWidget && renderWidget(presenceWidget)}
+
+              <div className="flex-1 grid grid-cols-12 gap-[var(--board-gap)] items-stretch min-h-0">
+                {canvasWidget && (
+                  <div
+                    className={`${
+                      sideWidgets.length > 0 ? 'col-span-7' : 'col-span-12'
+                    } flex flex-col min-h-[300px]`}
+                  >
+                    {renderWidget(canvasWidget)}
+                  </div>
+                )}
+
+                {sideWidgets.length > 0 && (
+                  <div
+                    className={`${
+                      canvasWidget
+                        ? 'col-span-5 flex flex-col gap-[var(--board-gap)]'
+                        : 'col-span-12 grid grid-cols-2 gap-[var(--board-gap)] items-start'
+                    }`}
+                  >
+                    {sideWidgets.map((w) => renderWidget(w))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0">
+              {boardWidgets.map((w) => renderWidget(w))}
+            </div>
+          )}
         </div>
       ) : (
-        <div className="flex-1 flex flex-col gap-[var(--board-gap)] min-h-0">
-          {enabledWidgets.map((w) => renderWidget(w))}
+        <div key="tab-tasks" className="flex-1 flex flex-col gap-3 min-h-0 animate-panel-reveal">
+          {/* Slim top bar on Tasks tab for quick partner status & Settings/Widgets access */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] shadow-2xs shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-base shrink-0">
+                {partner?.avatar_emoji || '🍡'}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-[#2D2926] truncate">
+                  {partner
+                    ? `${partner.display_name} · ${partner.status_emoji} ${partner.status_label}`
+                    : room.name}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenCustomize}
+                aria-label="Customize Widgets"
+                className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-[#E46E7D] flex items-center justify-center active:scale-95 transition-transform"
+              >
+                <LayoutGrid className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenSettings}
+                aria-label="Open Settings"
+                className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-[#7C726A] flex items-center justify-center active:scale-95 transition-transform"
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <TaskTrackerWidget
+            tasks={tasks}
+            roomName={room.name}
+            meName={me.display_name}
+            partnerName={partner?.display_name || null}
+            demoMode={demoMode}
+            surface={taskTabConfig?.surface || 'default'}
+            showCompletedCount={taskTabConfig?.options?.showCompletedCount !== false}
+            onCreateTask={handleCreateTask}
+            onUpdateTask={handleUpdateTask}
+            onToggleTask={handleToggleTask}
+            onDeleteTask={handleDeleteTask}
+            onClearCompletedTasks={handleClearCompletedTasks}
+          />
         </div>
       )}
+
+      <BottomNavBar
+        activeTab={activeTab}
+        onChangeTab={handleChangeTab}
+        openTaskCount={openTaskCount}
+        overdueTaskCount={overdueTaskCount}
+        hidden={metrics.keyboardOpen}
+      />
 
       {toastMessage && (
         <div className="pointer-events-none fixed safe-area-toast left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold shadow-lg animate-float-heart whitespace-nowrap max-w-[90vw] truncate">

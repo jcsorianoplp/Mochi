@@ -96,6 +96,19 @@ body {
   padding-right: max(var(--board-px), var(--safe-right));
 }
 
+.safe-area-page-nav {
+  padding-top: max(0.65rem, var(--safe-top));
+  padding-bottom: calc(5.25rem + max(0.5rem, var(--safe-bottom)) + var(--keyboard-inset));
+  padding-left: max(var(--board-px), var(--safe-left));
+  padding-right: max(var(--board-px), var(--safe-right));
+}
+
+.safe-area-bottom-nav {
+  padding-bottom: max(0.65rem, var(--safe-bottom));
+  padding-left: max(0.75rem, var(--safe-left));
+  padding-right: max(0.75rem, var(--safe-right));
+}
+
 .safe-area-sheet {
   padding-bottom: calc(max(1rem, var(--safe-bottom)) + var(--keyboard-inset));
 }

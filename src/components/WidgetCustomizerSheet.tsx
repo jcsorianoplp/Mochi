@@ -63,12 +63,18 @@ export function WidgetCustomizerSheet({
   const { metrics, effectiveDensity } = useAdaptiveViewport();
 
   const sortedWidgets = [...prefs.widgets].sort((a, b) => a.order - b.order);
-  const enabledCount = sortedWidgets.filter((w) => w.enabled).length;
+  const boardWidgets = sortedWidgets.filter((w) => w.id !== 'task_tracker');
+  const taskTabWidget = sortedWidgets.find((w) => w.id === 'task_tracker');
+  const enabledBoardCount = boardWidgets.filter((w) => w.enabled).length;
 
   function handleMove(id: WidgetId, dir: 'up' | 'down') {
+    const movedBoard = reorderWidget(boardWidgets, id, dir);
+    const merged = taskTabWidget
+      ? [...movedBoard, { ...taskTabWidget, order: movedBoard.length }]
+      : movedBoard;
     onChangePrefs({
       ...prefs,
-      widgets: reorderWidget(prefs.widgets, id, dir),
+      widgets: merged.map((item, idx) => ({ ...item, order: idx })),
     });
   }
 
@@ -163,10 +169,10 @@ export function WidgetCustomizerSheet({
             </div>
 
             <div className="space-y-2.5">
-              {sortedWidgets.map((widget, idx) => {
+              {boardWidgets.map((widget, idx) => {
                 const meta = WIDGET_CATALOG.find((c) => c.id === widget.id);
                 if (!meta) return null;
-                const isOnlyEnabled = widget.enabled && enabledCount <= 1;
+                const isOnlyEnabled = widget.enabled && enabledBoardCount <= 1;
 
                 return (
                   <div
@@ -199,7 +205,7 @@ export function WidgetCustomizerSheet({
                         </button>
                         <button
                           type="button"
-                          disabled={idx === sortedWidgets.length - 1}
+                          disabled={idx === boardWidgets.length - 1}
                           onClick={() => handleMove(widget.id, 'down')}
                           aria-label={`Move ${meta.name} down`}
                           className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center text-[#2D2926] disabled:opacity-35"
@@ -345,26 +351,72 @@ export function WidgetCustomizerSheet({
                           </label>
                         )}
 
-                        {widget.id === 'task_tracker' && (
-                          <label className="flex items-center justify-between text-[11px] font-semibold text-[#2D2926] pt-0.5 cursor-pointer">
-                            <span>Show completed task count</span>
-                            <input
-                              type="checkbox"
-                              checked={widget.options?.showCompletedCount !== false}
-                              onChange={(e) =>
-                                handlePatch('task_tracker', {
-                                  options: { showCompletedCount: e.target.checked },
-                                })
-                              }
-                              className="w-4 h-4 accent-[#2D2926]"
-                            />
-                          </label>
-                        )}
                       </div>
                     )}
                   </div>
                 );
               })}
+
+              {taskTabWidget && (
+                <div className="rounded-2xl border bg-[#FFFDF9] border-[#EAE2D6] p-3 space-y-2.5">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-[#2D2926]">
+                        Tasks Tab Appearance
+                      </p>
+                      <span className="px-2 py-0.5 rounded-full bg-[#F3ECE2] text-[10px] font-bold text-[#7C726A]">
+                        Bottom Nav Tab
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#7C726A] leading-tight mt-0.5">
+                      Shared Task Tracker lives on its own tab below — customize its card tint &amp; counters here.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-[#EAE2D6]/70">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[#7C726A]">
+                        Card Tint
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {(Object.keys(WIDGET_SURFACE_META) as WidgetSurface[]).map(
+                          (surf) => (
+                            <button
+                              key={surf}
+                              type="button"
+                              title={WIDGET_SURFACE_META[surf].label}
+                              aria-label={`Tasks tab tint ${WIDGET_SURFACE_META[surf].label}`}
+                              onClick={() => handlePatch('task_tracker', { surface: surf })}
+                              style={{
+                                backgroundColor: WIDGET_SURFACE_META[surf].swatch,
+                              }}
+                              className={`w-7 h-7 rounded-full border-2 transition ${
+                                taskTabWidget.surface === surf
+                                  ? 'border-[#2D2926] scale-110'
+                                  : 'border-[#DCD2C4]'
+                              }`}
+                            />
+                          )
+                        )}
+                      </div>
+                    </div>
+
+                    <label className="flex items-center justify-between text-[11px] font-semibold text-[#2D2926] pt-0.5 cursor-pointer">
+                      <span>Show completed task count badge</span>
+                      <input
+                        type="checkbox"
+                        checked={taskTabWidget.options?.showCompletedCount !== false}
+                        onChange={(e) =>
+                          handlePatch('task_tracker', {
+                            options: { showCompletedCount: e.target.checked },
+                          })
+                        }
+                        className="w-4 h-4 accent-[#2D2926]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
           </>
         )}

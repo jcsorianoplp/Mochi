@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   Circle,
+  Clock,
   Copy,
   ExternalLink,
   Pencil,
@@ -54,14 +55,14 @@ interface TaskTrackerWidgetProps {
   meName: string;
   partnerName: string | null;
   demoMode?: boolean;
-  size: WidgetSize;
-  surface: WidgetSurface;
+  size?: WidgetSize;
+  surface?: WidgetSurface;
   showCompletedCount?: boolean;
-  autoOpenAdd?: boolean;
   onCreateTask: (payload: TaskInputPayload) => Promise<void>;
   onUpdateTask: (id: string, payload: TaskInputPayload) => Promise<void>;
   onToggleTask: (task: SharedTask) => Promise<void>;
   onDeleteTask: (id: string) => Promise<void>;
+  onClearCompletedTasks?: () => Promise<void>;
 }
 
 function getQuickDueIso(preset: '1h' | 'tonight' | 'tomorrow'): string {
@@ -86,16 +87,16 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
   meName,
   partnerName,
   demoMode = false,
-  size,
-  surface,
+  surface = 'default',
   showCompletedCount = true,
-  autoOpenAdd = false,
   onCreateTask,
   onUpdateTask,
   onToggleTask,
   onDeleteTask,
+  onClearCompletedTasks,
 }: TaskTrackerWidgetProps) {
   const [tab, setTab] = useState<'open' | 'done' | 'calendar'>('open');
+  const [assigneeFilter, setAssigneeFilter] = useState<'all' | TaskAssignee>('all');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<SharedTask | null>(null);
 
@@ -108,6 +109,7 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
   const [assignedTo, setAssignedTo] = useState<TaskAssignee>('both');
   const [notifyPartner, setNotifyPartner] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [clearingDone, setClearingDone] = useState(false);
 
   // Google Calendar feed state
   const [calTokenLoaded, setCalTokenLoaded] = useState(false);
@@ -130,13 +132,6 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
       }
     }
   }, [demoMode]);
-
-  useEffect(() => {
-    if (autoOpenAdd) {
-      openCreateModal();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoOpenAdd]);
 
   useEffect(() => {
     if (tab !== 'calendar' || demoMode || calTokenLoaded) return;
@@ -172,13 +167,44 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
     [sortedTasks]
   );
 
+  const filteredOpenTasks = useMemo(
+    () =>
+      assigneeFilter === 'all'
+        ? openTasks
+        : openTasks.filter((t) => t.assigned_to === assigneeFilter),
+    [assigneeFilter, openTasks]
+  );
+
+  const groupedOpen = useMemo(() => {
+    const now = new Date();
+    const overdue: SharedTask[] = [];
+    const today: SharedTask[] = [];
+    const upcoming: SharedTask[] = [];
+    const anytime: SharedTask[] = [];
+
+    for (const task of filteredOpenTasks) {
+      const urgency = getDueUrgency(task.due_at, false, now);
+      if (urgency === 'overdue') overdue.push(task);
+      else if (urgency === 'today') today.push(task);
+      else if (urgency === 'upcoming') upcoming.push(task);
+      else anytime.push(task);
+    }
+    return { overdue, today, upcoming, anytime };
+  }, [filteredOpenTasks]);
+
+  const kpiCounts = useMemo(() => {
+    const now = new Date();
+    let attention = 0;
+    let upcoming = 0;
+    for (const t of openTasks) {
+      const u = getDueUrgency(t.due_at, false, now);
+      if (u === 'overdue' || u === 'today') attention += 1;
+      else upcoming += 1;
+    }
+    return { attention, upcoming, done: doneTasks.length };
+  }, [doneTasks.length, openTasks]);
+
   const surfaceMeta = WIDGET_SURFACE_META[surface] || WIDGET_SURFACE_META.default;
-  const paddingClass =
-    size === 'compact'
-      ? 'px-3 py-2.5'
-      : size === 'expanded'
-      ? 'px-4 py-4'
-      : 'px-3.5 py-3';
 
   function openCreateModal() {
     setEditingTask(null);
@@ -238,6 +264,16 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
       setTab('open');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleClearDone() {
+    if (!onClearCompletedTasks || doneTasks.length === 0) return;
+    setClearingDone(true);
+    try {
+      await onClearCompletedTasks();
+    } finally {
+      setClearingDone(false);
     }
   }
 
@@ -313,209 +349,387 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
     if (a === 'partner') return partnerName || 'Partner';
     return meName || 'You';
   }
-  return (
-    <>
-      <section
+
+  const tabIndex = tab === 'open' ? 0 : tab === 'done' ? 1 : 2;
+  function renderTaskCard(task: SharedTask) {
+    const urgency = getDueUrgency(task.due_at, task.completed);
+    const dueChipClass =
+      urgency === 'overdue'
+        ? 'bg-[#FFF0F2] border-[#F8CFD5] text-[#C74B5B]'
+        : urgency === 'today'
+        ? 'bg-[#FFF8D6] border-[#F2DC96] text-[#8B6415]'
+        : 'bg-[#FAF7F2] border-[#EAE2D6] text-[#7C726A]';
+
+    return (
+      <div
+        key={task.id}
         style={{
           backgroundColor: surfaceMeta.bg,
           borderColor: surfaceMeta.border,
         }}
-        className={`widget-contain border rounded-[var(--card-radius)] shadow-2xs shrink-0 transition-colors ${paddingClass}`}
+        className="rounded-2xl border px-3 py-3 flex items-start gap-2.5 shadow-2xs transition-colors"
       >
-        {/* Header row */}
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <CalendarCheck2 className="w-4 h-4 text-[#E46E7D] shrink-0" />
-            <span className="text-xs font-bold text-[#2D2926] truncate">
-              Task Tracker
-            </span>
-            <span className="px-2 py-0.5 rounded-full bg-[#F3ECE2] text-[10px] font-bold text-[#7C726A] shrink-0">
-              {openTasks.length} open
-              {showCompletedCount && doneTasks.length > 0
-                ? ` · ${doneTasks.length} done`
-                : ''}
+        <button
+          type="button"
+          onClick={() => void onToggleTask(task)}
+          aria-label={`Mark "${task.title}" complete`}
+          className="mt-0.5 w-8 h-8 rounded-full flex items-center justify-center text-[#7C726A] hover:text-[#4D8B6F] active:scale-90 transition-transform shrink-0"
+        >
+          <Circle className="w-5 h-5" />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold text-[#2D2926] leading-snug break-words">
+            {task.title}
+          </p>
+          {task.notes && (
+            <p className="text-xs text-[#7C726A] leading-relaxed line-clamp-2 mt-0.5 break-words">
+              {task.notes}
+            </p>
+          )}
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            {task.due_at && (
+              <span
+                className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 ${dueChipClass}`}
+              >
+                <Clock className="w-3 h-3 shrink-0" />
+                {urgency === 'overdue' ? 'Overdue · ' : ''}
+                {formatDueLabel(task.due_at)}
+              </span>
+            )}
+            {task.reminder_enabled && task.due_at && (
+              <span className="px-2 py-0.5 rounded-full bg-[#F0FAF5] border border-[#CBEAD9] text-[11px] font-semibold text-[#2F6F54] inline-flex items-center gap-1">
+                <Bell className="w-3 h-3 shrink-0" />
+                {task.reminder_sent_at
+                  ? 'Alert sent'
+                  : getReminderLabel(task.reminder_offset_minutes)}
+              </span>
+            )}
+            <span className="px-2 py-0.5 rounded-full bg-[#FAF7F2] border border-[#EAE2D6] text-[11px] font-medium text-[#7C726A]">
+              {getAssigneeLabel(task.assigned_to)}
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={openCreateModal}
-            aria-label="Add shared task"
-            className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-[11px] font-semibold flex items-center gap-1 active:scale-95 transition-transform shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#F4A5AE]" />
-            <span>Add</span>
-          </button>
         </div>
 
-        {/* 3-Tab Switcher: Tasks | Done | Google Cal */}
-        <div className="grid grid-cols-3 gap-1 bg-[#F3ECE2]/90 p-1 rounded-2xl mb-2.5">
+        <div className="flex flex-col sm:flex-row items-center gap-1 shrink-0">
+          <a
+            href={buildGoogleCalendarEventUrl(task, roomName)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Add to Google Calendar"
+            aria-label={`Add "${task.title}" to Google Calendar`}
+            className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-[#4D8B6F] hover:border-[#A7D7C5] flex items-center justify-center active:scale-95 transition-transform"
+          >
+            <CalendarPlus className="w-4 h-4" />
+          </a>
           <button
             type="button"
-            onClick={() => setTab('open')}
-            className={`min-h-[32px] px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all duration-200 ${
-              tab === 'open'
-                ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs'
-                : 'text-[#7C726A] hover:text-[#2D2926]'
-            }`}
+            onClick={() => openEditModal(task)}
+            aria-label={`Edit "${task.title}"`}
+            className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-[#7C726A] hover:text-[#2D2926] flex items-center justify-center active:scale-95 transition-transform"
           >
-            <span>Tasks</span>
-            <span className="text-[10px] opacity-75">({openTasks.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('done')}
-            className={`min-h-[32px] px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all duration-200 ${
-              tab === 'done'
-                ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs'
-                : 'text-[#7C726A] hover:text-[#2D2926]'
-            }`}
-          >
-            <span>Done</span>
-            <span className="text-[10px] opacity-75">({doneTasks.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('calendar')}
-            className={`min-h-[32px] px-2 py-1 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1 transition-all duration-200 ${
-              tab === 'calendar'
-                ? 'bg-[#FFFDF9] text-[#2D2926] shadow-2xs'
-                : 'text-[#7C726A] hover:text-[#2D2926]'
-            }`}
-          >
-            <Calendar className="w-3 h-3 text-[#4D8B6F] shrink-0" />
-            <span className="truncate">Google Cal</span>
+            <Pencil className="w-4 h-4" />
           </button>
         </div>
+      </div>
+    );
+  }
 
-        {/* Tab Panel: Open Tasks */}
+  return (
+    <>
+      <div className="widget-contain flex flex-col gap-3 w-full">
+        {/* Hero Header + KPI Summary */}
+        <section
+          style={{
+            backgroundColor: surfaceMeta.bg,
+            borderColor: surfaceMeta.border,
+          }}
+          className="border rounded-[var(--card-radius)] p-4 shadow-2xs space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <CalendarCheck2 className="w-5 h-5 text-[#E46E7D] shrink-0" />
+                <h1 className="text-base font-bold text-[#2D2926] truncate">
+                  Shared Tasks
+                </h1>
+              </div>
+              <p className="text-xs text-[#7C726A] truncate mt-0.5">
+                {roomName} · live synced with {partnerName || 'your partner'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={openCreateModal}
+              aria-label="New shared task"
+              className="min-h-[40px] px-3.5 py-2 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-xs font-bold flex items-center gap-1.5 shadow-xs active:scale-95 transition-transform shrink-0"
+            >
+              <Plus className="w-4 h-4 text-[#F4A5AE]" />
+              <span>New Task</span>
+            </button>
+          </div>
+
+          {/* 3 Compact KPI Tiles */}
+          <div className="grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('open')}
+              className={`rounded-2xl border px-3 py-2 text-left transition ${
+                kpiCounts.attention > 0
+                  ? 'bg-[#FFF3F5] border-[#F6CFD6]'
+                  : 'bg-[#FAF7F2] border-[#EAE2D6]'
+              }`}
+            >
+              <span className="block text-[10px] font-bold uppercase tracking-wide text-[#7C726A]">
+                Due Soon
+              </span>
+              <span
+                className={`text-lg font-extrabold leading-tight ${
+                  kpiCounts.attention > 0 ? 'text-[#C74B5B]' : 'text-[#2D2926]'
+                }`}
+              >
+                {kpiCounts.attention}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('open')}
+              className="rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] px-3 py-2 text-left transition"
+            >
+              <span className="block text-[10px] font-bold uppercase tracking-wide text-[#7C726A]">
+                Upcoming
+              </span>
+              <span className="text-lg font-extrabold leading-tight text-[#2D2926]">
+                {kpiCounts.upcoming}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTab('done')}
+              className="rounded-2xl bg-[#F2FAF6] border border-[#CBEAD9] px-3 py-2 text-left transition"
+            >
+              <span className="block text-[10px] font-bold uppercase tracking-wide text-[#2F6F54]">
+                Completed
+              </span>
+              <span className="text-lg font-extrabold leading-tight text-[#2F6F54]">
+                {kpiCounts.done}
+              </span>
+            </button>
+          </div>
+
+          {/* Sliding 3-Tab Switcher: To Do | Completed | Google Cal */}
+          <div className="relative grid grid-cols-3 bg-[#F3ECE2] p-1 rounded-2xl">
+            <span
+              aria-hidden="true"
+              style={{ transform: `translate3d(${tabIndex * 100}%, 0, 0)` }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-xl bg-[#FFFDF9] shadow-2xs transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            />
+            <button
+              type="button"
+              onClick={() => setTab('open')}
+              className={`relative z-10 min-h-[36px] px-2 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+                tab === 'open' ? 'text-[#2D2926]' : 'text-[#7C726A]'
+              }`}
+            >
+              <span>To Do</span>
+              <span className="text-[10px] opacity-75">({openTasks.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('done')}
+              className={`relative z-10 min-h-[36px] px-2 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+                tab === 'done' ? 'text-[#2D2926]' : 'text-[#7C726A]'
+              }`}
+            >
+              <span>Done</span>
+              {showCompletedCount && (
+                <span className="text-[10px] opacity-75">({doneTasks.length})</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('calendar')}
+              className={`relative z-10 min-h-[36px] px-2 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors ${
+                tab === 'calendar' ? 'text-[#2D2926]' : 'text-[#7C726A]'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5 text-[#4D8B6F] shrink-0" />
+              <span className="truncate">Google Cal</span>
+            </button>
+          </div>
+        </section>
+
+        {/* TAB 1: Open Tasks (Grouped Timeline) */}
         {tab === 'open' && (
-          <div key="open" className="animate-panel-reveal space-y-2">
-            {openTasks.length === 0 ? (
+          <div key="open" className="animate-panel-reveal space-y-3">
+            {openTasks.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {(
+                  [
+                    ['all', `All (${openTasks.length})`],
+                    ['both', 'Both of us'],
+                    ['creator', meName || 'You'],
+                    ['partner', partnerName || 'Partner'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setAssigneeFilter(val)}
+                    className={`shrink-0 min-h-[34px] px-3 py-1 rounded-full border text-xs font-semibold transition-colors ${
+                      assigneeFilter === val
+                        ? 'bg-[#2D2926] text-[#FAF7F2] border-[#2D2926]'
+                        : 'bg-[#FFFDF9] text-[#7C726A] border-[#EAE2D6]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {filteredOpenTasks.length === 0 ? (
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="w-full rounded-2xl border border-dashed border-[#DFD5C6] bg-[#FAF7F2]/75 px-3.5 py-4 text-center hover:border-[#F4A5AE] transition"
+                style={{
+                  backgroundColor: surfaceMeta.bg,
+                  borderColor: surfaceMeta.border,
+                }}
+                className="w-full rounded-[var(--card-radius)] border border-dashed px-5 py-8 text-center hover:border-[#F4A5AE] transition"
               >
-                <p className="text-xs font-bold text-[#2D2926]">
-                  No upcoming tasks yet ✨
+                <span className="text-3xl block mb-2">✨</span>
+                <p className="text-sm font-bold text-[#2D2926]">
+                  {openTasks.length === 0
+                    ? 'All caught up together!'
+                    : 'No tasks for this filter'}
                 </p>
-                <p className="text-[11px] text-[#7C726A] mt-0.5">
-                  Tap to add a shared task with due dates, phone reminders &amp; Google Calendar sync.
+                <p className="text-xs text-[#7C726A] mt-1 max-w-xs mx-auto leading-relaxed">
+                  Tap <strong>New Task</strong> to schedule shared to-dos, due-date phone reminders, and Google Calendar events.
                 </p>
               </button>
             ) : (
-              openTasks.map((task) => {
-                const urgency = getDueUrgency(task.due_at, task.completed);
-                const dueChipClass =
-                  urgency === 'overdue'
-                    ? 'bg-[#FFF0F2] border-[#F8CFD5] text-[#C74B5B]'
-                    : urgency === 'today'
-                    ? 'bg-[#FFF8D6] border-[#F2DC96] text-[#8B6415]'
-                    : 'bg-[#FAF7F2] border-[#EAE2D6] text-[#7C726A]';
-
-                return (
-                  <div
-                    key={task.id}
-                    className="rounded-2xl bg-[#FAF7F2]/80 border border-[#EAE2D6] px-2.5 py-2 flex items-start gap-2 transition-colors"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void onToggleTask(task)}
-                      aria-label={`Mark "${task.title}" complete`}
-                      className="mt-0.5 w-7 h-7 rounded-full flex items-center justify-center text-[#7C726A] hover:text-[#4D8B6F] active:scale-90 transition-transform shrink-0"
-                    >
-                      <Circle className="w-5 h-5" />
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-[#2D2926] leading-snug break-words">
-                        {task.title}
-                      </p>
-                      {task.notes && (
-                        <p className="text-[11px] text-[#7C726A] leading-snug truncate mt-0.5">
-                          {task.notes}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                        {task.due_at && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${dueChipClass}`}
-                          >
-                            {urgency === 'overdue' ? 'Overdue · ' : ''}
-                            {formatDueLabel(task.due_at)}
-                          </span>
-                        )}
-                        {task.reminder_enabled && task.due_at && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#F0FAF5] border border-[#CBEAD9] text-[10px] font-semibold text-[#2F6F54] inline-flex items-center gap-1">
-                            <Bell className="w-2.5 h-2.5" />
-                            {task.reminder_sent_at
-                              ? 'Alert sent'
-                              : getReminderLabel(task.reminder_offset_minutes)}
-                          </span>
-                        )}
-                        <span className="px-2 py-0.5 rounded-full bg-[#FFFDF9] border border-[#EAE2D6] text-[10px] font-medium text-[#7C726A]">
-                          {getAssigneeLabel(task.assigned_to)}
-                        </span>
-                      </div>
+              <div className="space-y-3.5">
+                {groupedOpen.overdue.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 px-1">
+                      <span className="w-2 h-2 rounded-full bg-[#E46E7D]" />
+                      <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#C74B5B]">
+                        Overdue ({groupedOpen.overdue.length})
+                      </h2>
                     </div>
-
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <a
-                        href={buildGoogleCalendarEventUrl(task, roomName)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="Add to Google Calendar"
-                        aria-label={`Add "${task.title}" to Google Calendar`}
-                        className="w-8 h-8 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[#4D8B6F] hover:border-[#A7D7C5] flex items-center justify-center active:scale-95 transition"
-                      >
-                        <CalendarPlus className="w-3.5 h-3.5" />
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(task)}
-                        aria-label={`Edit "${task.title}"`}
-                        className="w-8 h-8 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[#7C726A] hover:text-[#2D2926] flex items-center justify-center active:scale-95 transition"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="space-y-2">
+                      {groupedOpen.overdue.map((t) => renderTaskCard(t))}
                     </div>
                   </div>
-                );
-              })
+                )}
+
+                {groupedOpen.today.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 px-1">
+                      <span className="w-2 h-2 rounded-full bg-[#E2B44B]" />
+                      <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#8B6415]">
+                        Today ({groupedOpen.today.length})
+                      </h2>
+                    </div>
+                    <div className="space-y-2">
+                      {groupedOpen.today.map((t) => renderTaskCard(t))}
+                    </div>
+                  </div>
+                )}
+
+                {groupedOpen.upcoming.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 px-1">
+                      <span className="w-2 h-2 rounded-full bg-[#63A586]" />
+                      <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#2F6F54]">
+                        Upcoming ({groupedOpen.upcoming.length})
+                      </h2>
+                    </div>
+                    <div className="space-y-2">
+                      {groupedOpen.upcoming.map((t) => renderTaskCard(t))}
+                    </div>
+                  </div>
+                )}
+
+                {groupedOpen.anytime.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 px-1">
+                      <span className="w-2 h-2 rounded-full bg-[#B7ACA0]" />
+                      <h2 className="text-[11px] font-bold uppercase tracking-wide text-[#7C726A]">
+                        Anytime ({groupedOpen.anytime.length})
+                      </h2>
+                    </div>
+                    <div className="space-y-2">
+                      {groupedOpen.anytime.map((t) => renderTaskCard(t))}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
 
-        {/* Tab Panel: Completed Tasks */}
+        {/* TAB 2: Completed Tasks */}
         {tab === 'done' && (
-          <div key="done" className="animate-panel-reveal space-y-2">
+          <div key="done" className="animate-panel-reveal space-y-2.5">
+            {doneTasks.length >= 2 && onClearCompletedTasks && (
+              <div className="flex items-center justify-end px-1">
+                <button
+                  type="button"
+                  disabled={clearingDone}
+                  onClick={handleClearDone}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[#FFF0F2] border border-[#F8CFD5] text-xs font-semibold text-[#C74B5B] flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {clearingDone ? 'Clearing...' : 'Clear Completed'}
+                </button>
+              </div>
+            )}
+
             {doneTasks.length === 0 ? (
-              <div className="rounded-2xl bg-[#FAF7F2]/75 border border-[#EAE2D6] px-3.5 py-4 text-center">
-                <p className="text-xs text-[#7C726A]">
-                  Completed tasks will appear here once checked off.
+              <div
+                style={{
+                  backgroundColor: surfaceMeta.bg,
+                  borderColor: surfaceMeta.border,
+                }}
+                className="rounded-[var(--card-radius)] border px-5 py-8 text-center"
+              >
+                <span className="text-3xl block mb-2">🎉</span>
+                <p className="text-sm font-bold text-[#2D2926]">
+                  No completed tasks yet
+                </p>
+                <p className="text-xs text-[#7C726A] mt-1">
+                  Tap the circle next to any task when you finish it together.
                 </p>
               </div>
             ) : (
               doneTasks.map((task) => (
                 <div
                   key={task.id}
-                  className="rounded-2xl bg-[#FAF7F2]/60 border border-[#EAE2D6]/80 px-2.5 py-2 flex items-center gap-2"
+                  style={{
+                    backgroundColor: surfaceMeta.bg,
+                    borderColor: surfaceMeta.border,
+                  }}
+                  className="rounded-2xl border px-3 py-2.5 flex items-center gap-2.5 opacity-90"
                 >
                   <button
                     type="button"
                     onClick={() => void onToggleTask(task)}
                     aria-label={`Reopen "${task.title}"`}
-                    className="w-7 h-7 rounded-full flex items-center justify-center text-[#4D8B6F] active:scale-90 transition-transform shrink-0"
+                    className="w-8 h-8 rounded-full flex items-center justify-center text-[#4D8B6F] active:scale-90 transition-transform shrink-0"
                   >
                     <CheckCircle2 className="w-5 h-5" />
                   </button>
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-medium text-[#7C726A] line-through truncate">
+                    <p className="text-sm font-medium text-[#7C726A] line-through truncate">
                       {task.title}
                     </p>
                     {task.due_at && (
-                      <p className="text-[10px] text-[#7C726A]/80">
+                      <p className="text-[11px] text-[#7C726A]/80">
                         {formatDueLabel(task.due_at)}
                       </p>
                     )}
@@ -524,69 +738,74 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
                     type="button"
                     onClick={() => void onDeleteTask(task.id)}
                     aria-label={`Delete "${task.title}"`}
-                    className="w-8 h-8 rounded-xl text-[#7C726A] hover:text-[#C74B5B] flex items-center justify-center active:scale-95 transition shrink-0"
+                    className="w-9 h-9 rounded-xl text-[#7C726A] hover:text-[#C74B5B] flex items-center justify-center active:scale-95 transition-transform shrink-0"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
               ))
             )}
           </div>
         )}
-
-        {/* Tab Panel: Google Calendar Sync */}
+        {/* TAB 3: Google Calendar Sync */}
         {tab === 'calendar' && (
-          <div key="calendar" className="animate-panel-reveal space-y-2.5">
-            <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] p-3 space-y-2">
+          <div key="calendar" className="animate-panel-reveal space-y-3">
+            <div
+              style={{
+                backgroundColor: surfaceMeta.bg,
+                borderColor: surfaceMeta.border,
+              }}
+              className="rounded-[var(--card-radius)] border p-4 space-y-3 shadow-2xs"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-bold text-[#2D2926]">
+                  <p className="text-sm font-bold text-[#2D2926]">
                     Live Google Calendar Sync
                   </p>
-                  <p className="text-[11px] text-[#7C726A] leading-snug mt-0.5">
-                    Subscribe once so your shared Mochi tasks &amp; reminders show up right inside Google Calendar (and Apple Calendar).
+                  <p className="text-xs text-[#7C726A] leading-relaxed mt-0.5">
+                    Subscribe once so every shared Mochi task &amp; reminder appears automatically inside Google Calendar, Apple Calendar, or Outlook.
                   </p>
                 </div>
-                <Calendar className="w-4 h-4 text-[#4D8B6F] shrink-0 mt-0.5" />
+                <Calendar className="w-5 h-5 text-[#4D8B6F] shrink-0 mt-0.5" />
               </div>
 
               {demoMode ? (
-                <div className="space-y-2 pt-1">
-                  <p className="text-[11px] text-[#8B6415] bg-[#FFF8D6] border border-[#F2DC96] rounded-xl px-2.5 py-2">
+                <div className="space-y-2.5 pt-1">
+                  <p className="text-xs text-[#8B6415] bg-[#FFF8D6] border border-[#F2DC96] rounded-2xl px-3 py-2.5">
                     Sign in to generate your private live Google Calendar feed URL. You can preview the calendar file right now:
                   </p>
                   <a
                     href="/api/calendar/ics?demo=1"
-                    className="w-full min-h-[38px] px-3 py-2 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    className="w-full min-h-[42px] px-4 py-2.5 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-xs font-bold flex items-center justify-center gap-2"
                   >
-                    <CalendarPlus className="w-3.5 h-3.5 text-[#A7D7C5]" />
+                    <CalendarPlus className="w-4 h-4 text-[#A7D7C5]" />
                     Download Demo .ics Calendar
                   </a>
                 </div>
               ) : (
-                <div className="space-y-2 pt-0.5">
+                <div className="space-y-2.5 pt-0.5">
                   {googleSubscribeUrl && icsHttpsUrl ? (
                     <>
                       <a
                         href={googleSubscribeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition"
+                        className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform"
                       >
-                        <ExternalLink className="w-3.5 h-3.5 text-[#A7D7C5]" />
+                        <ExternalLink className="w-4 h-4 text-[#A7D7C5]" />
                         Connect to Google Calendar
                       </a>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => void copyValue('ics', icsHttpsUrl)}
-                          className="flex-1 min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[11px] font-semibold text-[#2D2926] flex items-center justify-center gap-1.5"
+                          className="flex-1 min-h-[40px] px-3 py-2 rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center justify-center gap-1.5"
                         >
                           {copiedKey === 'ics' ? (
-                            <Check className="w-3.5 h-3.5 text-[#4D8B6F]" />
+                            <Check className="w-4 h-4 text-[#4D8B6F]" />
                           ) : (
-                            <Copy className="w-3.5 h-3.5" />
+                            <Copy className="w-4 h-4" />
                           )}
                           {copiedKey === 'ics' ? 'Copied Feed URL!' : 'Copy Calendar URL'}
                         </button>
@@ -596,9 +815,9 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
                           onClick={handleGenerateCalendarLink}
                           title="Rotate Calendar Link"
                           aria-label="Rotate Calendar Link"
-                          className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[11px] font-semibold text-[#7C726A] flex items-center justify-center gap-1"
+                          className="min-h-[40px] px-3 py-2 rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#7C726A] flex items-center justify-center"
                         >
-                          <RefreshCw className={`w-3.5 h-3.5 ${calBusy ? 'animate-spin' : ''}`} />
+                          <RefreshCw className={`w-4 h-4 ${calBusy ? 'animate-spin' : ''}`} />
                         </button>
                         <button
                           type="button"
@@ -606,15 +825,18 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
                           onClick={handleRevokeCalendarLink}
                           title="Disconnect Calendar Feed"
                           aria-label="Disconnect Calendar Feed"
-                          className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-[#FFF0F2] border border-[#F8CFD5] text-[11px] font-semibold text-[#C74B5B] flex items-center justify-center"
+                          className="min-h-[40px] px-3 py-2 rounded-2xl bg-[#FFF0F2] border border-[#F8CFD5] text-xs font-semibold text-[#C74B5B] flex items-center justify-center"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
 
-                      <p className="text-[10px] text-[#7C726A] leading-snug">
-                        On mobile Google Calendar app? Open <strong>calendar.google.com</strong> in Chrome/Safari → <strong>Other calendars (+) → From URL</strong> and paste the copied link.
-                      </p>
+                      <div className="rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] p-3 text-[11px] text-[#7C726A] space-y-1 leading-relaxed">
+                        <p className="font-bold text-[#2D2926]">Phone setup tip:</p>
+                        <p>
+                          On iPhone/Android Google Calendar app, open <strong>calendar.google.com</strong> in your browser → tap <strong>Other calendars (+) → From URL</strong> → paste your copied link. Once added, your Mochi tasks sync automatically to your phone&apos;s Google Calendar app!
+                        </p>
+                      </div>
                     </>
                   ) : (
                     <>
@@ -622,15 +844,15 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
                         type="button"
                         disabled={calBusy}
                         onClick={handleGenerateCalendarLink}
-                        className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition disabled:opacity-50"
+                        className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#2D2926] text-[#FAF7F2] text-xs font-bold flex items-center justify-center gap-2 active:scale-[0.99] transition-transform disabled:opacity-50"
                       >
-                        <RefreshCw className={`w-3.5 h-3.5 ${calBusy ? 'animate-spin' : ''}`} />
+                        <RefreshCw className={`w-4 h-4 ${calBusy ? 'animate-spin' : ''}`} />
                         {hasCalToken
                           ? 'Refresh Google Calendar Link'
                           : 'Generate Google Calendar Link'}
                       </button>
-                      <p className="text-[10px] text-[#7C726A] leading-snug">
-                        Uses a private calendar-only link (never affects your Home-Screen widget). You can also tap the green calendar icon on any task to add it instantly.
+                      <p className="text-[11px] text-[#7C726A] leading-relaxed">
+                        Uses a private calendar-only link (never affects your Home-Screen widget). You can also tap the green calendar button on any individual task to add it instantly.
                       </p>
                     </>
                   )}
@@ -639,7 +861,7 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
             </div>
           </div>
         )}
-      </section>
+      </div>
 
       {/* Add / Edit Task Sheet */}
       <AdaptiveSheet
@@ -658,8 +880,7 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
               maxLength={140}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Pay rent, Date night reservation, Buy milk..."
-              autoFocus
+              placeholder="e.g. Pay rent, Date night, Buy milk..."
               className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
             />
           </div>
@@ -678,7 +899,7 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
             />
           </div>
 
-          {/* Due date & time + Quick pickers */}
+          {/* Due date & time (overflow-safe wrapper fixes iOS WebKit intrinsic width overflow) */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="text-[11px] font-bold uppercase tracking-wide text-[#7C726A]">
@@ -694,12 +915,14 @@ export const TaskTrackerWidget = memo(function TaskTrackerWidget({
                 </button>
               )}
             </div>
-            <input
-              type="datetime-local"
-              value={dueLocal}
-              onChange={(e) => setDueLocal(e.target.value)}
-              className="w-full min-h-[44px] px-3.5 py-2 text-sm rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
-            />
+            <div className="w-full overflow-hidden rounded-2xl bg-[#FFFDF9] border border-[#EAE2D6] focus-within:border-[#F4A5AE] px-3 py-1">
+              <input
+                type="datetime-local"
+                value={dueLocal}
+                onChange={(e) => setDueLocal(e.target.value)}
+                className="w-full min-w-0 max-w-full block min-h-[38px] bg-transparent text-sm text-[#2D2926] focus:outline-none appearance-none"
+              />
+            </div>
             <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 type="button"
