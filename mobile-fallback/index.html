@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Mochi — Reconnecting</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: #FAF7F2;
+        color: #2D2926;
+        font-family: system-ui, -apple-system, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        text-align: center;
+      }
+      .card {
+        max-width: 340px;
+        background: #FFFDF9;
+        border: 1px solid #EAE2D6;
+        border-radius: 28px;
+        padding: 28px 22px;
+        box-shadow: 0 14px 32px -18px rgba(45, 41, 38, 0.18);
+      }
+      .icon { font-size: 42px; margin-bottom: 10px; }
+      h1 { margin: 0 0 8px; font-size: 20px; }
+      p { margin: 0 0 18px; font-size: 13px; color: #7C726A; line-height: 1.5; }
+      button {
+        border: 0;
+        background: #2D2926;
+        color: #FAF7F2;
+        font-weight: 600;
+        font-size: 14px;
+        padding: 12px 22px;
+        border-radius: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="icon">🍡</div>
+      <h1>Mochi is offline</h1>
+      <p>Connect to Wi-Fi or mobile data to load your shared board, sticky note, and pings.</p>
+      <button onclick="window.location.href='https://mochi-six-kohl.vercel.app'">Try Again</button>
+    </div>
+  </body>
+</html>

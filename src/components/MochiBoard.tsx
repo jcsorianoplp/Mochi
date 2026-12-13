@@ -23,6 +23,7 @@ import {
   type PushCapabilityState,
 } from '@/lib/notifications';
 import { useAdaptiveViewport } from '@/components/AdaptiveViewportProvider';
+import { refreshNativeAndroidWidgets } from '@/lib/native-android';
 import { PresenceHeader } from '@/components/PresenceHeader';
 import { LiveCanvas } from '@/components/LiveCanvas';
 import { StatusPills } from '@/components/StatusPills';
@@ -65,7 +66,7 @@ const WidgetCustomizerSheet = dynamic(
   { ssr: false }
 );
 
-export type ShortcutAction = 'ping' | 'draw' | 'note' | 'prompt';
+export type ShortcutAction = 'ping' | 'draw' | 'note' | 'prompt' | 'widgets';
 
 interface MochiBoardProps {
   demoMode?: boolean;
@@ -130,7 +131,8 @@ export function MochiBoard({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(initialAction === 'widgets');
+  const [customizeInitialTab, setCustomizeInitialTab] = useState<'widgets' | 'display' | 'homescreen'>(initialAction === 'widgets' ? 'homescreen' : 'widgets');
   const [drawModeActive, setDrawModeActive] = useState(initialAction === 'draw');
 
   const [pushEnabled, setPushEnabled] = useState(false);
@@ -628,6 +630,7 @@ export function MochiBoard({
         }),
         notifyPartnerPush('note', cleaned.slice(0, 120)),
       ]);
+      void refreshNativeAndroidWidgets();
     }
   }
 
@@ -829,6 +832,7 @@ export function MochiBoard({
     if (!error && data) {
       const next = data as DailyPromptState;
       setPromptState(next);
+      void refreshNativeAndroidWidgets();
       void notifyPartnerPush(
         'prompt',
         next.revealed
@@ -1013,7 +1017,7 @@ export function MochiBoard({
             pingAnimating={pingAnimating}
             onSendPing={handleSendPing}
             onOpenArchive={handleOpenArchive}
-            onOpenCustomize={() => setCustomizeOpen(true)}
+            onOpenCustomize={() => { setCustomizeInitialTab('widgets'); setCustomizeOpen(true); }}
             onOpenSettings={() => {
               setSettingsOpen(true);
               void refreshPushStatus();
@@ -1147,7 +1151,7 @@ export function MochiBoard({
             </button>
             <button
               type="button"
-              onClick={() => setCustomizeOpen(true)}
+              onClick={() => { setCustomizeInitialTab('widgets'); setCustomizeOpen(true); }}
               aria-label="Customize Widgets"
               className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
             >
@@ -1225,6 +1229,7 @@ export function MochiBoard({
           prefs={widgetPrefs}
           layoutMode={layoutMode}
           demoMode={demoMode}
+          initialTab={customizeInitialTab}
           onChangePrefs={handleChangeWidgetPrefs}
         />
       )}
@@ -1243,7 +1248,7 @@ export function MochiBoard({
           notificationPrefs={notificationPrefs}
           densityPreference={widgetPrefs.density}
           onChangeDensity={handleChangeDensity}
-          onOpenCustomize={() => setCustomizeOpen(true)}
+          onOpenCustomize={() => { setCustomizeInitialTab('widgets'); setCustomizeOpen(true); }}
           onTogglePush={handleTogglePush}
           onSendTestPush={handleSendTestPush}
           onUpdateNotificationPrefs={handleUpdateNotificationPrefs}

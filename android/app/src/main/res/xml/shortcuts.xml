@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="ping"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_ping_short"
+        android:shortcutLongLabel="@string/shortcut_ping_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.mochi.fortwo"
+            android:targetClass="app.mochi.fortwo.MainActivity">
+            <extra android:name="mochi_action" android:value="ping" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="draw"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_draw_short"
+        android:shortcutLongLabel="@string/shortcut_draw_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.mochi.fortwo"
+            android:targetClass="app.mochi.fortwo.MainActivity">
+            <extra android:name="mochi_action" android:value="draw" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_note_short"
+        android:shortcutLongLabel="@string/shortcut_note_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.mochi.fortwo"
+            android:targetClass="app.mochi.fortwo.MainActivity">
+            <extra android:name="mochi_action" android:value="note" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="prompt"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_prompt_short"
+        android:shortcutLongLabel="@string/shortcut_prompt_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.mochi.fortwo"
+            android:targetClass="app.mochi.fortwo.MainActivity">
+            <extra android:name="mochi_action" android:value="prompt" />
+        </intent>
+    </shortcut>
+</shortcuts>

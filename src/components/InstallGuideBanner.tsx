@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Download, Share, Smartphone, X } from 'lucide-react';
 import { useAdaptiveViewport } from '@/components/AdaptiveViewportProvider';
+import { isMochiNativeAndroidApp } from '@/lib/native-android';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -35,7 +36,7 @@ export function InstallGuideBanner() {
     };
   }, []);
 
-  if (dismissed || metrics.displayMode === 'standalone') return null;
+  if (dismissed || metrics.displayMode === 'standalone' || isMochiNativeAndroidApp()) return null;
 
   const showAndroidInstall = Boolean(deferredPrompt);
   const showIosTip = metrics.platform === 'ios' && !showAndroidInstall;

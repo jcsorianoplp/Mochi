@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mochi</string>
+    <string name="title_activity_main">Mochi</string>
+    <string name="package_name">app.mochi.fortwo</string>
+    <string name="custom_url_scheme">app.mochi.fortwo</string>
+    <string name="widget_description">Live partner status, Pinned Mini-Note, and daily check-in from Mochi.</string>
+    <string name="shortcut_ping_short">Send Ping</string>
+    <string name="shortcut_ping_long">Send Thinking of You Ping</string>
+    <string name="shortcut_draw_short">Draw Note</string>
+    <string name="shortcut_draw_long">Draw on Fridge Sticky Note</string>
+    <string name="shortcut_note_short">Mini-Note</string>
+    <string name="shortcut_note_long">Edit Pinned Mini-Note</string>
+    <string name="shortcut_prompt_short">Question</string>
+    <string name="shortcut_prompt_long">Answer Today\'s Question</string>
+</resources>

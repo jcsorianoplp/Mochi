@@ -39,6 +39,7 @@ interface WidgetCustomizerSheetProps {
   prefs: UserWidgetPreferences;
   layoutMode: BoardLayoutMode;
   demoMode?: boolean;
+  initialTab?: 'widgets' | 'display' | 'homescreen';
   onChangePrefs: (next: UserWidgetPreferences) => void;
 }
 
@@ -55,9 +56,10 @@ export function WidgetCustomizerSheet({
   prefs,
   layoutMode,
   demoMode = false,
+  initialTab = 'widgets',
   onChangePrefs,
 }: WidgetCustomizerSheetProps) {
-  const [tab, setTab] = useState<'widgets' | 'display' | 'homescreen'>('widgets');
+  const [tab, setTab] = useState<'widgets' | 'display' | 'homescreen'>(initialTab);
   const { metrics, effectiveDensity } = useAdaptiveViewport();
 
   const sortedWidgets = [...prefs.widgets].sort((a, b) => a.order - b.order);

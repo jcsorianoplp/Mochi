@@ -13,7 +13,7 @@ import type {
 
 export const dynamic = 'force-dynamic';
 
-const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'prompt'];
+const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'prompt', 'widgets'];
 
 export default async function HomePage({
   searchParams,
