@@ -1,5 +1,9 @@
 apply plugin: 'com.android.application'
 
+def mochiVersionCode = (project.findProperty('MOCHI_VERSION_CODE') ?: '1').toString().toInteger()
+def mochiVersionName = (project.findProperty('MOCHI_VERSION_NAME') ?: '1.0.0').toString()
+def mochiKeystorePath = project.findProperty('MOCHI_KEYSTORE_PATH')?.toString()
+
 android {
     namespace "app.mochi.fortwo"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,8 +11,8 @@ android {
         applicationId "app.mochi.fortwo"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode mochiVersionCode
+        versionName mochiVersionName
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,10 +20,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (mochiKeystorePath) {
+            release {
+                storeFile file(mochiKeystorePath)
+                storePassword project.findProperty('MOCHI_KEYSTORE_PASSWORD')?.toString() ?: ''
+                keyAlias project.findProperty('MOCHI_KEY_ALIAS')?.toString() ?: ''
+                keyPassword project.findProperty('MOCHI_KEY_PASSWORD')?.toString() ?: ''
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (mochiKeystorePath) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

@@ -8,7 +8,9 @@ import {
   Check,
   Copy,
   LayoutGrid,
+  Download,
   LogOut,
+  RefreshCw,
   Send,
   Share,
   Smartphone,
@@ -53,6 +55,8 @@ interface SettingsSheetProps {
   onSendTestPush: () => Promise<TestPushOutcome>;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => Promise<void>;
   onUpdateProfile: (displayName: string, avatarEmoji: string) => Promise<void>;
+  installedAppVersion?: { versionCode: number; versionName: string } | null;
+  onCheckForUpdates?: () => Promise<{ status: 'up-to-date' | 'update-found' | 'reloading' | 'error'; message: string }>;
   onSignOut: () => Promise<void>;
 }
 
@@ -95,6 +99,8 @@ export function SettingsSheet({
   onSendTestPush,
   onUpdateNotificationPrefs,
   onUpdateProfile,
+  installedAppVersion = null,
+  onCheckForUpdates,
   onSignOut,
 }: SettingsSheetProps) {
   const [name, setName] = useState(me.display_name);
@@ -103,6 +109,8 @@ export function SettingsSheet({
   const [saving, setSaving] = useState(false);
   const [testingPush, setTestingPush] = useState(false);
   const [testOutcome, setTestOutcome] = useState<TestPushOutcome | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckMsg, setUpdateCheckMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setName(me.display_name);
@@ -139,6 +147,21 @@ export function SettingsSheet({
       setTestOutcome(result);
     } finally {
       setTestingPush(false);
+    }
+  }
+
+  async function handleCheckUpdates() {
+    if (!onCheckForUpdates) return;
+    setCheckingUpdate(true);
+    setUpdateCheckMsg(null);
+    try {
+      const result = await onCheckForUpdates();
+      setUpdateCheckMsg(result.message);
+      if (result.status === 'update-found') {
+        onClose();
+      }
+    } finally {
+      setCheckingUpdate(false);
     }
   }
 
@@ -372,6 +395,39 @@ export function SettingsSheet({
             Open Widget &amp; Phone Card Customizer
           </button>
         </div>
+
+        {/* App Updates */}
+        {!demoMode && onCheckForUpdates && (
+          <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#2D2926] flex items-center gap-1.5">
+                  <Download className="w-3.5 h-3.5 text-[#E46E7D]" />
+                  App Updates
+                </p>
+                <p className="text-[11px] text-[#7C726A]">
+                  {installedAppVersion
+                    ? `Android APK v${installedAppVersion.versionName} (build ${installedAppVersion.versionCode})`
+                    : 'Web / PWA updates automatically on refresh.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={handleCheckUpdates}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                {checkingUpdate ? 'Checking...' : 'Check'}
+              </button>
+            </div>
+            {updateCheckMsg && (
+              <p className="text-[11px] text-[#7C726A] bg-[#FAF7F2] border border-[#EAE2D6] rounded-xl px-2.5 py-1.5">
+                {updateCheckMsg}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Profile */}
         <form

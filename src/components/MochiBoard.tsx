@@ -31,6 +31,18 @@ import { DailyPromptCard } from '@/components/DailyPromptCard';
 import { MiniNoteWidget } from '@/components/widgets/MiniNoteWidget';
 import { InstallGuideBanner } from '@/components/InstallGuideBanner';
 import { PushPermissionBanner } from '@/components/PushPermissionBanner';
+import { AppUpdateBanner } from '@/components/AppUpdateBanner';
+import {
+  downloadAndInstallAndroidUpdate,
+  fetchLatestAndroidRelease,
+  getInstalledAndroidVersion,
+  hasNativeAndroidUpdater,
+  isUpdateAvailable,
+  openAndroidInstallSettings,
+  subscribeUpdateDownloadProgress,
+  type InstalledAppVersion,
+  type LatestAppRelease,
+} from '@/lib/app-updater';
 import type { PushStatusInfo, TestPushOutcome } from '@/components/SettingsSheet';
 import type {
   CanvasState,
@@ -138,6 +150,12 @@ export function MochiBoard({
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatusInfo | null>(null);
+  const [installedAppVersion, setInstalledAppVersion] = useState<InstalledAppVersion | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<LatestAppRelease | null>(null);
+  const [updateDownloading, setUpdateDownloading] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [updateNeedsPermission, setUpdateNeedsPermission] = useState(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [pushPermission, setPushPermission] = useState<
     NotificationPermission | 'unsupported'
   >('default');
@@ -277,6 +295,104 @@ export function MochiBoard({
     };
   }, [clearAppBadge, demoMode, refreshPushStatus]);
 
+  // Check for native Android APK updates on app open + listen for download progress
+  useEffect(() => {
+    if (demoMode || !hasNativeAndroidUpdater()) return;
+    let active = true;
+    let unsubProgress = () => {};
+
+    subscribeUpdateDownloadProgress((payload) => {
+      if (!active) return;
+      setUpdateProgress(payload.percent || 0);
+    }).then((unsub) => {
+      unsubProgress = unsub;
+    });
+
+    (async () => {
+      const [installed, latest] = await Promise.all([
+        getInstalledAndroidVersion(),
+        fetchLatestAndroidRelease(),
+      ]);
+      if (!active) return;
+      if (installed) setInstalledAppVersion(installed);
+      if (installed && isUpdateAvailable(installed.versionCode, latest)) {
+        setAvailableUpdate(latest);
+      }
+    })();
+
+    return () => {
+      active = false;
+      unsubProgress();
+    };
+  }, [demoMode]);
+
+  async function handleStartAppUpdate() {
+    if (!availableUpdate?.downloadUrl) return;
+    setUpdateDownloading(true);
+    setUpdateProgress(0);
+    setUpdateError(null);
+    setUpdateNeedsPermission(false);
+    try {
+      const result = await downloadAndInstallAndroidUpdate(availableUpdate.downloadUrl);
+      if (result.status === 'needs_permission') {
+        setUpdateNeedsPermission(true);
+      } else if (result.status === 'installer_opened') {
+        showToast('Opening Android installer...');
+      } else {
+        setUpdateError(result.message || 'Could not download update right now.');
+      }
+    } finally {
+      setUpdateDownloading(false);
+    }
+  }
+
+  async function handleCheckForUpdates(): Promise<{
+    status: 'up-to-date' | 'update-found' | 'reloading' | 'error';
+    message: string;
+  }> {
+    if (hasNativeAndroidUpdater()) {
+      const [installed, latest] = await Promise.all([
+        getInstalledAndroidVersion(),
+        fetchLatestAndroidRelease(),
+      ]);
+      if (installed) setInstalledAppVersion(installed);
+      if (!latest) {
+        return { status: 'error', message: 'Could not reach the update server right now.' };
+      }
+      if (installed && isUpdateAvailable(installed.versionCode, latest)) {
+        setAvailableUpdate(latest);
+        return {
+          status: 'update-found',
+          message: `Update v${latest.versionName || latest.versionCode} is ready to install!`,
+        };
+      }
+      return {
+        status: 'up-to-date',
+        message: installed
+          ? `You are on the latest Mochi Android APK (v${installed.versionName}).`
+          : 'You are up to date!',
+      };
+    }
+
+    // Web / iPhone PWA: check Service Worker for fresh deployment
+    try {
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            window.location.reload();
+            return { status: 'reloading', message: 'Installing new web update...' };
+          }
+        }
+      }
+      return { status: 'up-to-date', message: 'Mochi is already on the latest version!' };
+    } catch {
+      return { status: 'error', message: 'Could not check for updates right now.' };
+    }
+  }
+
+  // Cooldown timer for Send Ping
   useEffect(() => {
     if (pingCooldownSec <= 0) return;
     const t = setTimeout(() => setPingCooldownSec((s) => Math.max(0, s - 1)), 1000);
@@ -1127,6 +1243,19 @@ export function MochiBoard({
         </div>
       )}
 
+      <AppUpdateBanner
+        release={availableUpdate}
+        downloading={updateDownloading}
+        progressPercent={updateProgress}
+        needsPermission={updateNeedsPermission}
+        errorMessage={updateError}
+        onStartUpdate={handleStartAppUpdate}
+        onOpenInstallSettings={async () => {
+          await openAndroidInstallSettings();
+        }}
+        onDismiss={() => setAvailableUpdate(null)}
+      />
+
       <InstallGuideBanner />
 
       <PushPermissionBanner
@@ -1253,6 +1382,8 @@ export function MochiBoard({
           onSendTestPush={handleSendTestPush}
           onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
           onUpdateProfile={handleUpdateProfile}
+          installedAppVersion={installedAppVersion}
+          onCheckForUpdates={handleCheckForUpdates}
           onSignOut={handleSignOut}
         />
       )}

@@ -2,6 +2,11 @@ name: Build Mochi Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'Optional release notes shown in the Mochi in-app updater'
+        required: false
+        default: 'Latest Mochi Android build with fixes and improvements.'
   push:
     branches: [main]
     paths:
@@ -48,14 +53,45 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
+      - name: Decode optional release signing keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/mochi-release.keystore"
+            echo "signed=true" >> "${GITHUB_OUTPUT}"
+            echo "path=${RUNNER_TEMP}/mochi-release.keystore" >> "${GITHUB_OUTPUT}"
+          else
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Build Android APK
         working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: Prepare downloadable APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Mochi-android.apk
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace \
+              -PMOCHI_VERSION_CODE="${VERSION_CODE}" \
+              -PMOCHI_VERSION_NAME="${VERSION_NAME}" \
+              -PMOCHI_KEYSTORE_PATH="${KEYSTORE_PATH}" \
+              -PMOCHI_KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD}" \
+              -PMOCHI_KEY_ALIAS="${KEY_ALIAS}" \
+              -PMOCHI_KEY_PASSWORD="${KEY_PASSWORD}"
+            cp app/build/outputs/apk/release/app-release.apk ../Mochi-android.apk
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace \
+              -PMOCHI_VERSION_CODE="${VERSION_CODE}" \
+              -PMOCHI_VERSION_NAME="${VERSION_NAME}"
+            cp app/build/outputs/apk/debug/app-debug.apk ../Mochi-android.apk
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -63,6 +99,42 @@ jobs:
           name: Mochi-android-apk
           path: Mochi-android.apk
           retention-days: 30
+
+      - name: Publish APK for In-App Auto-Updater (Supabase Storage)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Latest Mochi Android update' }}
+        run: |
+          BASE_URL="${SUPABASE_URL:-https://bouhdeffkjuthjjggtoi.supabase.co}"
+          if [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
+            echo "SUPABASE_SERVICE_ROLE_KEY secret not set; skipping Supabase auto-updater publish."
+            exit 0
+          fi
+
+          APK_OBJECT_PATH="android/Mochi-v${VERSION_NAME}.apk"
+
+          curl -fsS -X POST "${BASE_URL}/storage/v1/object/mochi-releases/${APK_OBJECT_PATH}" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/vnd.android.package-archive" \
+            -H "x-upsert: true" \
+            --data-binary "@Mochi-android.apk"
+
+          PAYLOAD=$(node -e "console.log(JSON.stringify({ platform: 'android', version_code: Number(process.env.VERSION_CODE), version_name: process.env.VERSION_NAME, apk_path: process.argv[1], release_notes: (process.env.RELEASE_NOTES || '').slice(0, 240) }))" "${APK_OBJECT_PATH}")
+
+          curl -fsS -X POST "${BASE_URL}/rest/v1/app_releases?on_conflict=platform,version_code" \
+            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+            -H "Content-Type: application/json" \
+            -H "Prefer: resolution=merge-duplicates" \
+            -d "${PAYLOAD}"
+
+          echo "Published Mochi v${VERSION_NAME} (code ${VERSION_CODE}) to Supabase auto-updater!"
 
       - name: Publish rolling GitHub Release (android-latest)
         if: github.ref == 'refs/heads/main'
@@ -75,5 +147,5 @@ jobs:
           else
             gh release create android-latest Mochi-android.apk \
               --title "Mochi Android APK (Latest)" \
-              --notes "Download Mochi-android.apk on your Android phone to install Mochi with its native Android Home-Screen Widget and quick shortcuts."
+              --notes "Download Mochi-android.apk on your Android phone to install Mochi with its native Home-Screen Widget, shortcuts, and built-in auto-updater."
           fi
