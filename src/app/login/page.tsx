@@ -1,19 +1,28 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { Sparkles, ArrowRight, Lock, Mail } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Sparkles, ArrowLeft, ArrowRight, Lock, Mail } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const searchParams = useSearchParams();
+  const initialMode = searchParams.get('mode') === 'reset' ? 'reset' : 'signin';
+
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('mode') === 'reset') {
+      setMode('reset');
+    }
+  }, [searchParams]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -23,7 +32,17 @@ export default function LoginPage() {
 
     try {
       const supabase = createClient();
-      if (mode === 'signin') {
+      if (mode === 'reset') {
+        const redirectTo = `${window.location.origin}/auth/callback?next=/reset-password`;
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+          email.trim(),
+          { redirectTo }
+        );
+        if (resetError) throw resetError;
+        setNotice(
+          'Password reset link sent! Check your email inbox (and spam folder) to set a new password.'
+        );
+      } else if (mode === 'signin') {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
@@ -61,41 +80,63 @@ export default function LoginPage() {
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-[#2D2926]">Mochi</h1>
           <p className="text-sm text-[#7C726A] mt-1">
-            A cozy little corner on your home screen—just for the two of you.
+            {mode === 'reset'
+              ? "Enter your email and we'll send you a password reset link."
+              : 'A cozy little corner on your home screen—just for the two of you.'}
           </p>
         </div>
 
         <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-3xl p-5 shadow-[0_12px_30px_-14px_rgba(45,41,38,0.14)]">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F3ECE2] mb-5">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setError(null);
-              }}
-              className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl transition ${
-                mode === 'signin'
-                  ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
-                  : 'text-[#7C726A]'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setError(null);
-              }}
-              className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl transition ${
-                mode === 'signup'
-                  ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
-                  : 'text-[#7C726A]'
-              }`}
-            >
-              Create Account
-            </button>
-          </div>
+          {mode === 'reset' ? (
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-bold text-[#2D2926]">Reset Your Password</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="text-xs font-semibold text-[#7C726A] hover:text-[#2D2926] flex items-center gap-1"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Sign In
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F3ECE2] mb-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signin');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl transition ${
+                  mode === 'signin'
+                    ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
+                    : 'text-[#7C726A]'
+                }`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('signup');
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`min-h-[38px] py-2 text-xs font-semibold rounded-xl transition ${
+                  mode === 'signup'
+                    ? 'bg-[#FFFDF9] text-[#2D2926] shadow-xs'
+                    : 'text-[#7C726A]'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             <div>
@@ -115,23 +156,40 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#7C726A] mb-1.5">
-                Password
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
-                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
-                />
+            {mode !== 'reset' && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-[#7C726A]">
+                    Password
+                  </label>
+                  {mode === 'signin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('reset');
+                        setError(null);
+                        setNotice(null);
+                      }}
+                      className="text-xs font-semibold text-[#B84A5B] hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="At least 6 characters"
+                    className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             {error && (
               <p className="text-xs text-[#C74B5B] bg-[#FFF0F2] border border-[#F8CFD5] rounded-xl px-3 py-2">
@@ -152,6 +210,8 @@ export default function LoginPage() {
             >
               {loading
                 ? 'One moment...'
+                : mode === 'reset'
+                ? 'Send Reset Link'
                 : mode === 'signin'
                 ? 'Open Our Mochi'
                 : 'Sign Up & Pair'}
@@ -171,5 +231,19 @@ export default function LoginPage() {
         </div>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-[var(--app-vh)] bg-[var(--mochi-bg)] flex items-center justify-center safe-area-page">
+          <p className="text-xs text-[#7C726A]">Loading...</p>
+        </main>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

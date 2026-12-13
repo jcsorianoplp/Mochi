@@ -18,9 +18,13 @@ const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'prompt', 'widg
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; action?: string }>;
+  searchParams: Promise<{ demo?: string; action?: string; code?: string }>;
 }) {
   const params = await searchParams;
+  if (params.code) {
+    redirect(`/auth/callback?code=${encodeURIComponent(params.code)}&next=/reset-password`);
+  }
+
   const initialAction = VALID_ACTIONS.includes(params.action as ShortcutAction)
     ? (params.action as ShortcutAction)
     : undefined;
