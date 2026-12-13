@@ -3,8 +3,9 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Sparkles, ArrowLeft, ArrowRight, Lock, Mail } from 'lucide-react';
+import { Sparkles, ArrowLeft, ArrowRight, KeyRound, Lock, Mail } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { validateNewPassword } from '@/lib/auth-redirect';
 
 function LoginForm() {
   const router = useRouter();
@@ -12,8 +13,12 @@ function LoginForm() {
   const initialMode = searchParams.get('mode') === 'reset' ? 'reset' : 'signin';
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
+  const [resetStep, setResetStep] = useState<'request' | 'verify'>('request');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -21,28 +26,85 @@ function LoginForm() {
   useEffect(() => {
     if (searchParams.get('mode') === 'reset') {
       setMode('reset');
+      setResetStep('request');
     }
   }, [searchParams]);
+
+  async function handleSendResetCode() {
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const supabase = createClient();
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(
+        email.trim()
+      );
+      if (resetError) throw resetError;
+      setResetStep('verify');
+      setNotice('Reset code sent from Supabase! Check your email and enter the code below.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send reset code');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setNotice(null);
-    setLoading(true);
 
+    if (mode === 'reset') {
+      if (resetStep === 'request') {
+        await handleSendResetCode();
+        return;
+      }
+
+      const cleanedCode = otpCode.trim().replace(/\s+/g, '');
+      if (cleanedCode.length < 6) {
+        setError('Please enter the recovery code from your email.');
+        return;
+      }
+
+      const passwordError = validateNewPassword(newPassword, confirmPassword);
+      if (passwordError) {
+        setError(passwordError);
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const supabase = createClient();
+        const { error: verifyError } = await supabase.auth.verifyOtp({
+          email: email.trim(),
+          token: cleanedCode,
+          type: 'recovery',
+        });
+        if (verifyError) throw verifyError;
+
+        const { error: updateError } = await supabase.auth.updateUser({
+          password: newPassword,
+        });
+        if (updateError) throw updateError;
+
+        router.push('/');
+        router.refresh();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Invalid or expired code. Try requesting a fresh code.'
+        );
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    setLoading(true);
     try {
       const supabase = createClient();
-      if (mode === 'reset') {
-        const redirectTo = `${window.location.origin}/auth/callback?next=/reset-password`;
-        const { error: resetError } = await supabase.auth.resetPasswordForEmail(
-          email.trim(),
-          { redirectTo }
-        );
-        if (resetError) throw resetError;
-        setNotice(
-          'Password reset link sent! Check your email inbox (and spam folder) to set a new password.'
-        );
-      } else if (mode === 'signin') {
+      if (mode === 'signin') {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email: email.trim(),
           password,
@@ -81,7 +143,9 @@ function LoginForm() {
           <h1 className="text-2xl font-bold tracking-tight text-[#2D2926]">Mochi</h1>
           <p className="text-sm text-[#7C726A] mt-1">
             {mode === 'reset'
-              ? "Enter your email and we'll send you a password reset link."
+              ? resetStep === 'request'
+                ? 'We will email you a Supabase recovery code to reset right here.'
+                : 'Enter the code from your email and choose a new password.'
               : 'A cozy little corner on your home screen—just for the two of you.'}
           </p>
         </div>
@@ -89,11 +153,12 @@ function LoginForm() {
         <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-3xl p-5 shadow-[0_12px_30px_-14px_rgba(45,41,38,0.14)]">
           {mode === 'reset' ? (
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-bold text-[#2D2926]">Reset Your Password</h2>
+              <h2 className="text-sm font-bold text-[#2D2926]">Reset Password</h2>
               <button
                 type="button"
                 onClick={() => {
                   setMode('signin');
+                  setResetStep('request');
                   setError(null);
                   setNotice(null);
                 }}
@@ -156,6 +221,76 @@ function LoginForm() {
               </div>
             </div>
 
+            {mode === 'reset' && resetStep === 'verify' && (
+              <>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-semibold text-[#7C726A]">
+                      Recovery Code
+                    </label>
+                    <button
+                      type="button"
+                      disabled={loading || !email.trim()}
+                      onClick={handleSendResetCode}
+                      className="text-xs font-semibold text-[#B84A5B] hover:underline disabled:opacity-50"
+                    >
+                      Resend code
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <KeyRound className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      maxLength={8}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      placeholder="6-digit code from email"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm font-mono tracking-widest rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#7C726A] mb-1.5">
+                    New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#7C726A] mb-1.5">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-[#7C726A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter your new password"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
             {mode !== 'reset' && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
@@ -167,6 +302,7 @@ function LoginForm() {
                       type="button"
                       onClick={() => {
                         setMode('reset');
+                        setResetStep('request');
                         setError(null);
                         setNotice(null);
                       }}
@@ -211,12 +347,27 @@ function LoginForm() {
               {loading
                 ? 'One moment...'
                 : mode === 'reset'
-                ? 'Send Reset Link'
+                ? resetStep === 'request'
+                  ? 'Send Recovery Code'
+                  : 'Reset Password & Sign In'
                 : mode === 'signin'
                 ? 'Open Our Mochi'
                 : 'Sign Up & Pair'}
               <ArrowRight className="w-4 h-4" />
             </button>
+
+            {mode === 'reset' && resetStep === 'request' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setResetStep('verify');
+                  setError(null);
+                }}
+                className="w-full text-center text-xs font-semibold text-[#7C726A] hover:text-[#2D2926] pt-1"
+              >
+                Already have a recovery code? Enter it here
+              </button>
+            )}
           </form>
         </div>
 
