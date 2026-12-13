@@ -141,11 +141,15 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+          RELEASE_NOTES: ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Latest Mochi Android update' }}
         run: |
+          node -e "const fs = require('fs'); fs.writeFileSync('version.json', JSON.stringify({ versionCode: Number(process.env.VERSION_CODE), versionName: process.env.VERSION_NAME, releaseNotes: (process.env.RELEASE_NOTES || '').slice(0, 240), publishedAt: new Date().toISOString() }, null, 2));"
           if gh release view android-latest >/dev/null 2>&1; then
-            gh release upload android-latest Mochi-android.apk --clobber
+            gh release upload android-latest Mochi-android.apk version.json --clobber
           else
-            gh release create android-latest Mochi-android.apk \
+            gh release create android-latest Mochi-android.apk version.json \
               --title "Mochi Android APK (Latest)" \
               --notes "Download Mochi-android.apk on your Android phone to install Mochi with its native Home-Screen Widget, shortcuts, and built-in auto-updater."
           fi

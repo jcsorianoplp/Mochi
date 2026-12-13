@@ -3,6 +3,47 @@ import { createClient } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
+const GITHUB_RELEASE_BASE =
+  'https://github.com/jcsorianoplp/Mochi/releases/download/android-latest';
+
+interface ReleasePayload {
+  available: boolean;
+  versionCode: number;
+  versionName: string | null;
+  releaseNotes: string;
+  publishedAt: string | null;
+  downloadUrl: string | null;
+}
+
+async function fetchPublicGithubRelease(): Promise<ReleasePayload | null> {
+  try {
+    const res = await fetch(`${GITHUB_RELEASE_BASE}/version.json`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      versionCode?: number;
+      versionName?: string;
+      releaseNotes?: string;
+      publishedAt?: string;
+    };
+    const versionCode = Number(data.versionCode || 0);
+    if (!Number.isFinite(versionCode) || versionCode <= 0) return null;
+
+    return {
+      available: true,
+      versionCode,
+      versionName: data.versionName || `1.0.${versionCode}`,
+      releaseNotes: data.releaseNotes || 'Latest Mochi Android update',
+      publishedAt: data.publishedAt || null,
+      downloadUrl: `${GITHUB_RELEASE_BASE}/Mochi-android.apk`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function GET() {
   try {
     const supabase = await createClient();
@@ -15,7 +56,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { data: latest, error } = await supabase
+    const { data: latest } = await supabase
       .from('app_releases')
       .select('version_code, version_name, apk_path, release_notes, created_at')
       .eq('platform', 'android')
@@ -23,11 +64,35 @@ export async function GET() {
       .limit(1)
       .maybeSingle();
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    let supabaseRelease: ReleasePayload | null = null;
+    if (latest) {
+      const { data: signed } = await supabase.storage
+        .from('mochi-releases')
+        .createSignedUrl(latest.apk_path, 600);
+
+      if (signed?.signedUrl) {
+        supabaseRelease = {
+          available: true,
+          versionCode: latest.version_code,
+          versionName: latest.version_name,
+          releaseNotes: latest.release_notes || 'Bug fixes and improvements',
+          publishedAt: latest.created_at,
+          downloadUrl: signed.signedUrl,
+        };
+      }
     }
 
-    if (!latest) {
+    const githubRelease = await fetchPublicGithubRelease();
+
+    // Pick whichever source has the higher versionCode
+    const best =
+      supabaseRelease && githubRelease
+        ? supabaseRelease.versionCode >= githubRelease.versionCode
+          ? supabaseRelease
+          : githubRelease
+        : supabaseRelease || githubRelease;
+
+    if (!best) {
       return NextResponse.json(
         {
           available: false,
@@ -41,36 +106,9 @@ export async function GET() {
       );
     }
 
-    const { data: signed, error: signError } = await supabase.storage
-      .from('mochi-releases')
-      .createSignedUrl(latest.apk_path, 600);
-
-    if (signError || !signed?.signedUrl) {
-      return NextResponse.json(
-        {
-          available: false,
-          versionCode: latest.version_code,
-          versionName: latest.version_name,
-          releaseNotes: latest.release_notes || '',
-          publishedAt: latest.created_at,
-          downloadUrl: null,
-          error: 'Could not sign APK download URL',
-        },
-        { headers: { 'Cache-Control': 'no-store' } }
-      );
-    }
-
-    return NextResponse.json(
-      {
-        available: true,
-        versionCode: latest.version_code,
-        versionName: latest.version_name,
-        releaseNotes: latest.release_notes || 'Bug fixes and improvements',
-        publishedAt: latest.created_at,
-        downloadUrl: signed.signedUrl,
-      },
-      { headers: { 'Cache-Control': 'no-store' } }
-    );
+    return NextResponse.json(best, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to check updates';
     return NextResponse.json({ error: message }, { status: 500 });
