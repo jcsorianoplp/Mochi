@@ -171,11 +171,11 @@ export function FridgeArchiveSheet({
       {selectedItem && selectedItem.signedUrl && (
         <div
           onClick={() => setSelectedItem(null)}
-          className="fixed inset-0 z-60 bg-[#2D2926]/80 flex items-center justify-center p-4"
+          className="fixed inset-0 z-60 bg-[#2D2926]/75 animate-scrim-fade flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-[#FFFDF9] rounded-3xl p-3 shadow-2xl"
+            className="w-full max-w-md bg-[#FFFDF9] rounded-3xl p-3 shadow-2xl animate-sheet-enter"
           >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img

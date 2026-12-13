@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Check, Pencil, Pin, X } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
+import { Bell, Check, Pencil, Pin, X } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/time';
 import { WIDGET_SURFACE_META } from '@/lib/widgets';
 import type { MiniNoteData, WidgetSize, WidgetSurface } from '@/types/mochi';
@@ -15,7 +15,7 @@ interface MiniNoteWidgetProps {
   onSaveNote: (text: string) => Promise<void>;
 }
 
-export function MiniNoteWidget({
+export const MiniNoteWidget = memo(function MiniNoteWidget({
   note,
   size,
   surface,
@@ -64,13 +64,13 @@ export function MiniNoteWidget({
         backgroundColor: surfaceMeta.bg,
         borderColor: surfaceMeta.border,
       }}
-      className={`border rounded-[var(--card-radius)] shadow-2xs shrink-0 transition-colors ${paddingClass}`}
+      className={`widget-contain border rounded-[var(--card-radius)] shadow-2xs shrink-0 transition-colors ${paddingClass}`}
     >
       <div className="flex items-center justify-between gap-2 mb-1">
         <div className="flex items-center gap-1.5 min-w-0">
           <Pin className="w-3.5 h-3.5 text-[#E46E7D] shrink-0" />
-          <span className="text-[11px] font-bold uppercase tracking-wide text-[#7C726A] truncate">
-            Pinned Mini-Note
+          <span className="text-[11px] font-bold uppercase tracking-wide text-[#2D2926] truncate">
+            Shared Note
           </span>
           {note?.updated_at && (
             <span className="text-[10px] text-[#7C726A]/85 truncate">
@@ -83,8 +83,8 @@ export function MiniNoteWidget({
           <button
             type="button"
             onClick={() => setEditing(true)}
-            aria-label="Edit Pinned Mini-Note"
-            className="min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-xl bg-[#FAF7F2]/80 border border-[#EAE2D6] text-[11px] font-semibold text-[#2D2926] flex items-center justify-center gap-1 hover:border-[#F4A5AE] active:scale-95 transition shrink-0"
+            aria-label="Edit Shared Note"
+            className="min-h-[34px] min-w-[34px] px-2.5 py-1 rounded-xl bg-[#FAF7F2]/85 border border-[#EAE2D6] text-[11px] font-semibold text-[#2D2926] flex items-center justify-center gap-1 hover:border-[#F4A5AE] active:scale-95 transition-transform shrink-0"
           >
             <Pencil className="w-3 h-3" />
             <span>Edit</span>
@@ -97,7 +97,7 @@ export function MiniNoteWidget({
               setEditing(false);
             }}
             aria-label="Cancel editing note"
-            className="min-h-[36px] min-w-[36px] rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-[#7C726A] flex items-center justify-center shrink-0"
+            className="min-h-[34px] min-w-[34px] rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-[#7C726A] flex items-center justify-center active:scale-95 transition-transform shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -105,27 +105,28 @@ export function MiniNoteWidget({
       </div>
 
       {editing ? (
-        <form onSubmit={handleSubmit} className="space-y-2 mt-1.5">
+        <form onSubmit={handleSubmit} className="animate-panel-reveal space-y-2 mt-1.5">
           <textarea
             rows={size === 'compact' ? 2 : 3}
-            maxLength={180}
+            maxLength={240}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Leave a quick reminder, grocery note, or sweet message..."
+            placeholder="Write a note for your partner — shows on their notification & Home-Screen widget..."
             autoFocus
             className="w-full px-3 py-2 text-sm rounded-2xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE] resize-none"
           />
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] text-[#7C726A]">
-              {draft.length}/180 · Pings partner when saved
+            <span className="text-[10px] text-[#7C726A] inline-flex items-center gap-1">
+              <Bell className="w-3 h-3 text-[#E46E7D] shrink-0" />
+              {draft.length}/240 · Notifies partner &amp; updates widget
             </span>
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition disabled:opacity-50"
+              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-transform disabled:opacity-50 shrink-0"
             >
               <Check className="w-3.5 h-3.5 text-[#A7D7C5]" />
-              {saving ? 'Pinning...' : 'Pin Note'}
+              {saving ? 'Saving...' : 'Save Note'}
             </button>
           </div>
         </form>
@@ -133,7 +134,7 @@ export function MiniNoteWidget({
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className="w-full text-left mt-0.5"
+          className="w-full text-left mt-0.5 group"
         >
           <p
             className={`${
@@ -150,6 +151,9 @@ export function MiniNoteWidget({
           >
             {note.text}
           </p>
+          <p className="text-[10px] text-[#7C726A]/80 mt-1">
+            Synced to phone widget &amp; partner notifications · Tap to edit
+          </p>
         </button>
       ) : (
         <button
@@ -157,9 +161,9 @@ export function MiniNoteWidget({
           onClick={() => setEditing(true)}
           className="w-full text-left py-1.5 text-xs text-[#7C726A] hover:text-[#2D2926] transition"
         >
-          Tap to pin a quick shared note for the two of you...
+          Tap to write a note that pops up on your partner&apos;s notification &amp; phone widget...
         </button>
       )}
     </section>
   );
-}
+});

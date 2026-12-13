@@ -1,6 +1,7 @@
 import { getLocalDateString, pickDemoPrompt } from '@/lib/prompts';
 import { getDefaultWidgetPreferences } from '@/lib/widgets';
 import { DEFAULT_NOTIFICATION_PREFS } from '@/lib/notifications';
+import { computeRemindAt } from '@/lib/tasks';
 import type {
   CanvasState,
   DailyPromptState,
@@ -8,6 +9,7 @@ import type {
   PromptJournalEntry,
   Room,
   RoomMember,
+  SharedTask,
   StatusPreset,
 } from '@/types/mochi';
 
@@ -19,6 +21,8 @@ export function createDemoBundle() {
   const now = new Date();
   const fiveMinsAgo = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
   const twelveMinsAgo = new Date(now.getTime() - 12 * 60 * 1000).toISOString();
+  const inThreeHours = new Date(now.getTime() + 3 * 60 * 60 * 1000).toISOString();
+  const tomorrowNoon = new Date(now.getTime() + 26 * 60 * 60 * 1000).toISOString();
   const dateStr = getLocalDateString('Asia/Manila', now);
   const todayPrompt = pickDemoPrompt(dateStr);
 
@@ -79,6 +83,43 @@ export function createDemoBundle() {
     { id: 'p-8', room_id: DEMO_ROOM_ID, user_id: DEMO_ME_ID, emoji: '✨', label: 'Free to chat', sort_order: 7 },
   ];
 
+  const tasks: SharedTask[] = [
+    {
+      id: 'demo-task-1',
+      room_id: DEMO_ROOM_ID,
+      created_by: DEMO_PARTNER_ID,
+      assigned_to: 'both',
+      title: 'Grocery run for ramen night 🍜',
+      notes: 'Noodles, soft-boiled eggs, scallions, and strawberry milk',
+      due_at: inThreeHours,
+      reminder_enabled: true,
+      reminder_offset_minutes: 30,
+      remind_at: computeRemindAt(inThreeHours, 30, true),
+      reminder_sent_at: null,
+      completed: false,
+      completed_at: null,
+      created_at: twelveMinsAgo,
+      updated_at: twelveMinsAgo,
+    },
+    {
+      id: 'demo-task-2',
+      room_id: DEMO_ROOM_ID,
+      created_by: DEMO_ME_ID,
+      assigned_to: 'both',
+      title: 'Book weekend movie tickets 🎟️',
+      notes: 'Check evening IMAX seats',
+      due_at: tomorrowNoon,
+      reminder_enabled: true,
+      reminder_offset_minutes: 60,
+      remind_at: computeRemindAt(tomorrowNoon, 60, true),
+      reminder_sent_at: null,
+      completed: false,
+      completed_at: null,
+      created_at: fiveMinsAgo,
+      updated_at: fiveMinsAgo,
+    },
+  ];
+
   const canvas: CanvasState = {
     room_id: DEMO_ROOM_ID,
     paper_color: '#FFFDF5',
@@ -137,31 +178,8 @@ export function createDemoBundle() {
     revealed: false,
   };
 
-  const journal: PromptJournalEntry[] = [
-    {
-      prompt_date: new Date(now.getTime() - 86400000).toISOString().slice(0, 10),
-      question: 'What snack should we definitely keep stocked at all times?',
-      category: 'practical',
-      responses: [
-        {
-          user_id: DEMO_ME_ID,
-          display_name: 'You',
-          avatar_emoji: '🍡',
-          answer: 'Matcha KitKats and chilled mango slices!',
-          created_at: new Date(now.getTime() - 86400000).toISOString(),
-        },
-        {
-          user_id: DEMO_PARTNER_ID,
-          display_name: 'Mina',
-          avatar_emoji: '🍓',
-          answer: 'Strawberry milk + sea salt potato chips',
-          created_at: new Date(now.getTime() - 85000000).toISOString(),
-        },
-      ],
-    },
-  ];
-
+  const journal: PromptJournalEntry[] = [];
   const archive: DoodleArchiveItem[] = [];
 
-  return { room, me, partner, presets, canvas, prompt, journal, archive };
+  return { room, me, partner, presets, tasks, canvas, prompt, journal, archive };
 }

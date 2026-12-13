@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og';
 import { resolveWidgetRequest } from '@/lib/widget-resolver';
 import { BOARD_THEME_META } from '@/lib/widgets';
+import { formatDueLabel } from '@/lib/tasks';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,16 +24,17 @@ export async function GET(request: Request) {
   const partnerAvatar = snapshot.partner?.avatarEmoji || '🍡';
 
   const noteText =
-    snapshot.miniNote?.text || 'Tap Mochi to pin a cozy mini-note together';
-  const promptStatus = snapshot.dailyPrompt
-    ? snapshot.dailyPrompt.revealed
-      ? 'Both answers unlocked!'
-      : snapshot.dailyPrompt.partnerAnswered && !snapshot.dailyPrompt.myAnswered
-      ? `${partnerName} replied — your turn!`
-      : snapshot.dailyPrompt.myAnswered
-      ? `Waiting for ${partnerName}...`
-      : "Today's check-in is ready"
-    : "Open Mochi for today's check-in";
+    snapshot.miniNote?.text || 'Tap Mochi to leave a Shared Note for your partner';
+  const noteAuthor = snapshot.miniNote?.updatedByName
+    ? `From ${snapshot.miniNote.updatedByName}`
+    : 'Shared Note';
+
+  const nextTaskText = snapshot.nextTask
+    ? snapshot.nextTask.title
+    : 'All caught up on shared tasks!';
+  const nextTaskMeta = snapshot.nextTask
+    ? `${formatDueLabel(snapshot.nextTask.dueAt)} · ${snapshot.nextTask.openCount} open`
+    : 'Tap to add a task with reminder';
 
   return new ImageResponse(
     (
@@ -45,11 +47,11 @@ export async function GET(request: Request) {
           justifyContent: 'space-between',
           backgroundColor: theme.bg,
           color: '#2D2926',
-          padding: isSmall ? '28px' : '30px 34px',
+          padding: isSmall ? '26px' : '28px 32px',
           fontFamily: 'sans-serif',
         }}
       >
-        {/* Top Row: Brand + Badge */}
+        {/* Top Row */}
         <div
           style={{
             display: 'flex',
@@ -135,14 +137,14 @@ export async function GET(request: Request) {
               padding: '22px',
             }}
           >
-            <span style={{ fontSize: '13px', fontWeight: 700, color: '#7C726A', textTransform: 'uppercase' }}>
-              PINNED MINI-NOTE
+            <span style={{ fontSize: '13px', fontWeight: 700, color: '#B84A5B', textTransform: 'uppercase' }}>
+              📌 {noteAuthor}
             </span>
-            <span style={{ fontSize: isSmall ? '22px' : '26px', fontWeight: 700, lineHeight: 1.3 }}>
-              {noteText}
+            <span style={{ fontSize: isSmall ? '22px' : '27px', fontWeight: 700, lineHeight: 1.3 }}>
+              {noteText.slice(0, 140)}
             </span>
           </div>
-        ) : config.show === 'prompt' ? (
+        ) : config.show === 'tasks' ? (
           <div
             style={{
               display: 'flex',
@@ -154,13 +156,13 @@ export async function GET(request: Request) {
               padding: '22px',
             }}
           >
-            <span style={{ fontSize: '13px', fontWeight: 700, color: '#B84A5B', textTransform: 'uppercase' }}>
-              TODAY&apos;S QUESTION
+            <span style={{ fontSize: '13px', fontWeight: 700, color: '#2F6F54', textTransform: 'uppercase' }}>
+              NEXT SHARED TASK
             </span>
-            <span style={{ fontSize: isSmall ? '20px' : '24px', fontWeight: 700, lineHeight: 1.3 }}>
-              {snapshot.dailyPrompt?.question || 'Check in together on Mochi'}
+            <span style={{ fontSize: isSmall ? '22px' : '26px', fontWeight: 800, lineHeight: 1.25 }}>
+              {nextTaskText.slice(0, 90)}
             </span>
-            <span style={{ fontSize: '14px', color: '#7C726A' }}>{promptStatus}</span>
+            <span style={{ fontSize: '14px', color: '#7C726A' }}>{nextTaskMeta}</span>
           </div>
         ) : isSmall ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -171,15 +173,15 @@ export async function GET(request: Request) {
                 backgroundColor: '#FFFDF9',
                 border: '2px solid #EAE2D6',
                 borderRadius: '20px',
-                padding: '16px',
+                padding: '15px 16px',
                 gap: '4px',
               }}
             >
-              <span style={{ fontSize: '12px', fontWeight: 700, color: '#7C726A' }}>
-                {partnerName}
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#B84A5B' }}>
+                📌 {noteAuthor.toUpperCase()}
               </span>
-              <span style={{ fontSize: '21px', fontWeight: 800 }}>
-                {partnerStatus}
+              <span style={{ fontSize: '18px', fontWeight: 700, lineHeight: 1.25 }}>
+                {noteText.slice(0, 72)}
               </span>
             </div>
             <div
@@ -189,15 +191,15 @@ export async function GET(request: Request) {
                 backgroundColor: '#FFFDF9',
                 border: '2px solid #EAE2D6',
                 borderRadius: '20px',
-                padding: '14px 16px',
-                gap: '4px',
+                padding: '12px 16px',
+                gap: '2px',
               }}
             >
               <span style={{ fontSize: '11px', fontWeight: 700, color: '#7C726A' }}>
-                PINNED NOTE
+                {partnerName}
               </span>
-              <span style={{ fontSize: '16px', fontWeight: 600, lineHeight: 1.3 }}>
-                {noteText.slice(0, 80)}
+              <span style={{ fontSize: '17px', fontWeight: 800 }}>
+                {partnerStatus}
               </span>
             </div>
           </div>
@@ -205,7 +207,29 @@ export async function GET(request: Request) {
           <div style={{ display: 'flex', gap: '16px', width: '100%' }}>
             <div
               style={{
-                flex: 1,
+                flex: 1.15,
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+                backgroundColor: '#FFFDF9',
+                border: '2px solid #EAE2D6',
+                borderRadius: '22px',
+                padding: '18px 20px',
+              }}
+            >
+              <span style={{ fontSize: '12px', fontWeight: 700, color: '#B84A5B' }}>
+                📌 {noteAuthor.toUpperCase()}
+              </span>
+              <span style={{ fontSize: '20px', fontWeight: 700, lineHeight: 1.3, marginTop: '6px' }}>
+                {noteText.slice(0, 110)}
+              </span>
+              <span style={{ fontSize: '12px', color: '#7C726A', marginTop: '8px' }}>
+                {nextTaskMeta}
+              </span>
+            </div>
+            <div
+              style={{
+                flex: 0.85,
                 display: 'flex',
                 flexDirection: 'column',
                 justifyContent: 'space-between',
@@ -218,33 +242,11 @@ export async function GET(request: Request) {
               <span style={{ fontSize: '12px', fontWeight: 700, color: '#7C726A' }}>
                 {partnerName.toUpperCase()}
               </span>
-              <span style={{ fontSize: '24px', fontWeight: 800, marginTop: '6px' }}>
+              <span style={{ fontSize: '23px', fontWeight: 800, marginTop: '6px' }}>
                 {partnerStatus}
               </span>
               <span style={{ fontSize: '13px', color: '#7C726A', marginTop: '10px' }}>
                 You: {snapshot.me.statusEmoji} {snapshot.me.statusLabel}
-              </span>
-            </div>
-            <div
-              style={{
-                flex: 1,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                backgroundColor: '#FFFDF9',
-                border: '2px solid #EAE2D6',
-                borderRadius: '22px',
-                padding: '18px 20px',
-              }}
-            >
-              <span style={{ fontSize: '12px', fontWeight: 700, color: '#7C726A' }}>
-                PINNED MINI-NOTE
-              </span>
-              <span style={{ fontSize: '18px', fontWeight: 700, lineHeight: 1.3, marginTop: '6px' }}>
-                {noteText.slice(0, 96)}
-              </span>
-              <span style={{ fontSize: '12px', color: '#B84A5B', marginTop: '10px' }}>
-                {promptStatus}
               </span>
             </div>
           </div>

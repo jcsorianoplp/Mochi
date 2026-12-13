@@ -46,13 +46,14 @@ describe('notifications capability and prefs helpers', () => {
     ).toBe('denied');
   });
 
-  it('normalizes notification preferences and throttles doodle pushes', () => {
-    expect(normalizeNotificationPrefs({ status: false, note: false })).toEqual({
+  it('normalizes notification preferences including task alerts and throttles doodle pushes', () => {
+    expect(normalizeNotificationPrefs({ status: false, note: false, task: false })).toEqual({
       nudge: true,
       status: false,
       doodle: true,
       prompt: true,
       note: false,
+      task: false,
     });
 
     expect(shouldSendDoodlePush(0, 1000)).toBe(true);

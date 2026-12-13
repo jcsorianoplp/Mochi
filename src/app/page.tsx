@@ -1,19 +1,18 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { getLocalDateString } from '@/lib/prompts';
 import { MochiBoard, type ShortcutAction } from '@/components/MochiBoard';
 import type {
   CanvasState,
-  DailyPromptState,
   DoodleArchiveItem,
   Room,
   RoomMember,
+  SharedTask,
   StatusPreset,
 } from '@/types/mochi';
 
 export const dynamic = 'force-dynamic';
 
-const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'prompt', 'widgets'];
+const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'tasks', 'widgets'];
 
 export default async function HomePage({
   searchParams,
@@ -58,6 +57,7 @@ export default async function HomePage({
     { data: presets },
     { data: canvas },
     { data: archive },
+    { data: tasks },
   ] = await Promise.all([
     supabase.from('rooms').select('*').eq('id', myMember.room_id).single(),
     supabase.from('room_members').select('*').eq('room_id', myMember.room_id),
@@ -73,6 +73,14 @@ export default async function HomePage({
       .eq('room_id', myMember.room_id)
       .order('created_at', { ascending: false })
       .limit(24),
+    supabase
+      .from('shared_tasks')
+      .select('*')
+      .eq('room_id', myMember.room_id)
+      .order('completed', { ascending: true })
+      .order('due_at', { ascending: true, nullsFirst: false })
+      .order('created_at', { ascending: false })
+      .limit(60),
   ]);
 
   if (!room) {
@@ -83,11 +91,6 @@ export default async function HomePage({
   const typedMembers = (members || []) as RoomMember[];
   const me = typedMembers.find((m) => m.user_id === user.id) || (myMember as RoomMember);
   const partner = typedMembers.find((m) => m.user_id !== user.id) || null;
-  const todayDate = getLocalDateString(typedRoom.timezone || 'Asia/Manila');
-
-  const { data: promptData } = await supabase.rpc('get_daily_prompt_state', {
-    p_date: todayDate,
-  });
 
   const typedCanvas: CanvasState = (canvas as CanvasState) || {
     room_id: typedRoom.id,
@@ -106,8 +109,8 @@ export default async function HomePage({
       initialPartner={partner}
       initialPresets={(presets || []) as StatusPreset[]}
       initialCanvas={typedCanvas}
-      initialPrompt={(promptData as DailyPromptState) || null}
       initialArchive={(archive || []) as DoodleArchiveItem[]}
+      initialTasks={(tasks || []) as SharedTask[]}
     />
   );
 }

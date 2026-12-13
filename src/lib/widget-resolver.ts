@@ -1,7 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createDemoBundle } from '@/lib/demo-data';
-import { getLocalDateString } from '@/lib/prompts';
 import {
   buildSanitizedWidgetSnapshot,
   DEFAULT_WIDGET_CARD_CONFIG,
@@ -9,9 +8,9 @@ import {
   normalizeWidgetCardConfig,
 } from '@/lib/widget-token';
 import type {
-  DailyPromptState,
   Room,
   RoomMember,
+  SharedTask,
   WidgetCardConfig,
   WidgetFeedSnapshot,
 } from '@/types/mochi';
@@ -19,6 +18,7 @@ import type {
 export interface ResolvedWidgetContext {
   snapshot: WidgetFeedSnapshot;
   config: WidgetCardConfig;
+  tasks: SharedTask[];
 }
 
 export async function resolveWidgetRequest(
@@ -52,9 +52,10 @@ export async function resolveWidgetRequest(
           room: bundle.room,
           me: bundle.me,
           partner: bundle.partner,
-          prompt: bundle.prompt,
+          tasks: bundle.tasks,
         }),
         config,
+        tasks: bundle.tasks,
       },
     };
   }
@@ -65,7 +66,6 @@ export async function resolveWidgetRequest(
     : null;
   const rawToken = url.searchParams.get('token')?.trim() || bearerToken;
 
-  // Path 1: External widget token (iOS Scriptable / Widgy / Android KWGT)
   if (rawToken) {
     const admin = createAdminClient();
     if (!admin) {
@@ -87,16 +87,20 @@ export async function resolveWidgetRequest(
       return { ok: false, status: 401, error: 'Invalid or revoked widget token' };
     }
 
-    const [{ data: room }, { data: members }] = await Promise.all([
+    const [{ data: room }, { data: members }, { data: tasks }] = await Promise.all([
       admin
         .from('rooms')
         .select('id, name, timezone, shared_widgets')
         .eq('id', tokenRow.room_id)
         .single(),
+      admin.from('room_members').select('*').eq('room_id', tokenRow.room_id),
       admin
-        .from('room_members')
+        .from('shared_tasks')
         .select('*')
-        .eq('room_id', tokenRow.room_id),
+        .eq('room_id', tokenRow.room_id)
+        .eq('completed', false)
+        .order('due_at', { ascending: true, nullsFirst: false })
+        .limit(50),
     ]);
 
     if (!room || !members || members.length === 0) {
@@ -106,43 +110,9 @@ export async function resolveWidgetRequest(
     const typedMembers = members as RoomMember[];
     const me =
       typedMembers.find((m) => m.user_id === tokenRow.user_id) || typedMembers[0];
-    const partner =
-      typedMembers.find((m) => m.user_id !== me.user_id) || null;
+    const partner = typedMembers.find((m) => m.user_id !== me.user_id) || null;
+    const typedTasks = (tasks || []) as SharedTask[];
 
-    // Fetch prompt question + answered booleans ONLY (never answer text)
-    const todayDate = getLocalDateString(room.timezone || 'Asia/Manila');
-    const [{ data: prompts }, { data: responses }] = await Promise.all([
-      admin.from('daily_prompts').select('id, question').order('id', { ascending: true }),
-      admin
-        .from('prompt_responses')
-        .select('user_id')
-        .eq('room_id', tokenRow.room_id)
-        .eq('prompt_date', todayDate),
-    ]);
-
-    let promptSummary: Pick<
-      DailyPromptState,
-      'question' | 'my_answer' | 'partner_answered' | 'revealed'
-    > | null = null;
-
-    if (prompts && prompts.length > 0) {
-      let hash = 0;
-      const seed = `${tokenRow.room_id}:${todayDate}`;
-      for (let i = 0; i < seed.length; i++) {
-        hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-      }
-      const picked = prompts[Math.abs(hash) % prompts.length];
-      const myAnswered = (responses || []).some((r) => r.user_id === me.user_id);
-      const partnerAnswered = (responses || []).some((r) => r.user_id !== me.user_id);
-      promptSummary = {
-        question: picked.question,
-        my_answer: myAnswered ? 'answered' : null,
-        partner_answered: partnerAnswered,
-        revealed: myAnswered && partnerAnswered,
-      };
-    }
-
-    // Best-effort touch last_used_at
     void admin
       .from('widget_tokens')
       .update({ last_used_at: new Date().toISOString() })
@@ -163,14 +133,14 @@ export async function resolveWidgetRequest(
           room: room as Room,
           me,
           partner,
-          prompt: promptSummary,
+          tasks: typedTasks,
         }),
         config: mergedConfig,
+        tasks: typedTasks,
       },
     };
   }
 
-  // Path 2: Logged-in session preview inside Mochi
   const supabase = await createClient();
   const {
     data: { user },
@@ -190,20 +160,28 @@ export async function resolveWidgetRequest(
     return { ok: false, status: 404, error: 'No Mochi space found' };
   }
 
-  const [{ data: room }, { data: members }, { data: tokenRow }] = await Promise.all([
-    supabase
-      .from('rooms')
-      .select('id, name, timezone, shared_widgets')
-      .eq('id', myMember.room_id)
-      .single(),
-    supabase.from('room_members').select('*').eq('room_id', myMember.room_id),
-    supabase
-      .from('widget_tokens')
-      .select('config')
-      .eq('user_id', user.id)
-      .limit(1)
-      .maybeSingle(),
-  ]);
+  const [{ data: room }, { data: members }, { data: tokenRow }, { data: tasks }] =
+    await Promise.all([
+      supabase
+        .from('rooms')
+        .select('id, name, timezone, shared_widgets')
+        .eq('id', myMember.room_id)
+        .single(),
+      supabase.from('room_members').select('*').eq('room_id', myMember.room_id),
+      supabase
+        .from('widget_tokens')
+        .select('config')
+        .eq('user_id', user.id)
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from('shared_tasks')
+        .select('*')
+        .eq('room_id', myMember.room_id)
+        .eq('completed', false)
+        .order('due_at', { ascending: true, nullsFirst: false })
+        .limit(50),
+    ]);
 
   if (!room || !members) {
     return { ok: false, status: 404, error: 'Room not found' };
@@ -212,10 +190,7 @@ export async function resolveWidgetRequest(
   const typedMembers = members as RoomMember[];
   const me = typedMembers.find((m) => m.user_id === user.id) || typedMembers[0];
   const partner = typedMembers.find((m) => m.user_id !== user.id) || null;
-  const todayDate = getLocalDateString(room.timezone || 'Asia/Manila');
-  const { data: promptData } = await supabase.rpc('get_daily_prompt_state', {
-    p_date: todayDate,
-  });
+  const typedTasks = (tasks || []) as SharedTask[];
 
   const savedConfig = normalizeWidgetCardConfig(tokenRow?.config);
   const mergedConfig = normalizeWidgetCardConfig({
@@ -232,9 +207,10 @@ export async function resolveWidgetRequest(
         room: room as Room,
         me,
         partner,
-        prompt: (promptData as DailyPromptState | null) || null,
+        tasks: typedTasks,
       }),
       config: mergedConfig,
+      tasks: typedTasks,
     },
   };
 }

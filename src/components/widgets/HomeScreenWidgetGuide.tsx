@@ -256,8 +256,8 @@ Script.complete();`;
               [
                 ['combo', 'Combo (Status + Note)'],
                 ['status', 'Partner Status'],
-                ['note', 'Pinned Mini-Note'],
-                ['prompt', "Today's Question"],
+                ['note', 'Shared Note'],
+                ['tasks', 'Next Shared Task'],
               ] as const
             ).map(([value, label]) => (
               <button

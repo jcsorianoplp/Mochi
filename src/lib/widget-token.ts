@@ -1,19 +1,20 @@
 import crypto from 'node:crypto';
 import type {
   BoardTheme,
-  DailyPromptState,
   Room,
   RoomMember,
+  SharedTask,
   WidgetCardConfig,
   WidgetFeedSnapshot,
 } from '@/types/mochi';
-import { normalizeSharedWidgets, VALID_THEMES } from '@/lib/widgets';
+import {
+  DEFAULT_WIDGET_CARD_CONFIG,
+  normalizeSharedWidgets,
+  VALID_THEMES,
+} from '@/lib/widgets';
+import { sortTasksForDisplay } from '@/lib/tasks';
 
-export const DEFAULT_WIDGET_CARD_CONFIG: WidgetCardConfig = {
-  size: 'medium',
-  theme: 'classic',
-  show: 'combo',
-};
+export { DEFAULT_WIDGET_CARD_CONFIG };
 
 export function generateRawWidgetToken(): string {
   return `mch_${crypto.randomBytes(24).toString('base64url')}`;
@@ -36,7 +37,7 @@ export function normalizeWidgetCardConfig(raw: unknown): WidgetCardConfig {
     obj.show === 'combo' ||
     obj.show === 'status' ||
     obj.show === 'note' ||
-    obj.show === 'prompt'
+    obj.show === 'tasks'
       ? obj.show
       : 'combo';
   return { size, theme, show };
@@ -46,10 +47,7 @@ export function buildSanitizedWidgetSnapshot(input: {
   room: Pick<Room, 'name' | 'shared_widgets'>;
   me: RoomMember;
   partner: RoomMember | null;
-  prompt?: Pick<
-    DailyPromptState,
-    'question' | 'my_answer' | 'partner_answered' | 'revealed'
-  > | null;
+  tasks?: SharedTask[];
   nowIso?: string;
 }): WidgetFeedSnapshot {
   const shared = normalizeSharedWidgets(input.room.shared_widgets);
@@ -61,15 +59,15 @@ export function buildSanitizedWidgetSnapshot(input: {
       }
     : null;
 
-  // NEVER expose partner_answer or my_answer in external widget feed
-  const dailyPrompt = input.prompt
-    ? {
-        question: input.prompt.question,
-        myAnswered: Boolean(input.prompt.my_answer),
-        partnerAnswered: Boolean(input.prompt.partner_answered),
-        revealed: Boolean(input.prompt.revealed),
-      }
-    : null;
+  const openTasks = sortTasksForDisplay(input.tasks || []).filter((t) => !t.completed);
+  const nextTask =
+    openTasks.length > 0
+      ? {
+          title: openTasks[0].title,
+          dueAt: openTasks[0].due_at,
+          openCount: openTasks.length,
+        }
+      : null;
 
   return {
     roomName: input.room.name || 'Mochi',
@@ -91,6 +89,6 @@ export function buildSanitizedWidgetSnapshot(input: {
         }
       : null,
     miniNote,
-    dailyPrompt,
+    nextTask,
   };
 }

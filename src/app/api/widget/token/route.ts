@@ -7,7 +7,16 @@ import {
   normalizeWidgetCardConfig,
 } from '@/lib/widget-token';
 
-export async function GET() {
+const DEFAULT_LABEL = 'Home Screen Widget';
+
+function normalizeLabel(raw: unknown): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.trim().slice(0, 40);
+  }
+  return DEFAULT_LABEL;
+}
+
+export async function GET(request: Request) {
   try {
     const supabase = await createClient();
     const {
@@ -19,17 +28,21 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const url = new URL(request.url);
+    const label = normalizeLabel(url.searchParams.get('label'));
+
     const { data: existing } = await supabase
       .from('widget_tokens')
       .select('id, label, config, created_at, last_used_at')
       .eq('user_id', user.id)
+      .eq('label', label)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
 
     return NextResponse.json({
       hasToken: Boolean(existing),
-      label: existing?.label || 'Home Screen Widget',
+      label: existing?.label || label,
       config: normalizeWidgetCardConfig(existing?.config || DEFAULT_WIDGET_CARD_CONFIG),
       createdAt: existing?.created_at || null,
       lastUsedAt: existing?.last_used_at || null,
@@ -70,15 +83,13 @@ export async function POST(request: Request) {
     };
 
     const config = normalizeWidgetCardConfig(body.config);
-    const label =
-      typeof body.label === 'string' && body.label.trim()
-        ? body.label.trim().slice(0, 40)
-        : 'Home Screen Widget';
+    const label = normalizeLabel(body.label);
 
     const { data: existing } = await supabase
       .from('widget_tokens')
       .select('id')
       .eq('user_id', user.id)
+      .eq('label', label)
       .limit(1)
       .maybeSingle();
 
@@ -100,8 +111,12 @@ export async function POST(request: Request) {
       });
     }
 
-    // Rotate or create fresh token
-    await supabase.from('widget_tokens').delete().eq('user_id', user.id);
+    // Rotate or create fresh token scoped to this label so widget & calendar tokens don't overwrite each other
+    await supabase
+      .from('widget_tokens')
+      .delete()
+      .eq('user_id', user.id)
+      .eq('label', label);
 
     const rawToken = generateRawWidgetToken();
     const tokenHash = hashWidgetToken(rawToken);
@@ -131,7 +146,7 @@ export async function POST(request: Request) {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: Request) {
   try {
     const supabase = await createClient();
     const {
@@ -143,16 +158,20 @@ export async function DELETE() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
+    const url = new URL(request.url);
+    const label = normalizeLabel(url.searchParams.get('label'));
+
     const { error } = await supabase
       .from('widget_tokens')
       .delete()
-      .eq('user_id', user.id);
+      .eq('user_id', user.id)
+      .eq('label', label);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ ok: true, hasToken: false });
+    return NextResponse.json({ ok: true, hasToken: false, label });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to revoke widget token';
     return NextResponse.json({ error: message }, { status: 500 });

@@ -145,7 +145,7 @@ export function WidgetCustomizerSheet({
         </div>
       }
     >
-      <div className="p-4 space-y-3">
+      <div key={tab} className="p-4 space-y-3 animate-panel-reveal">
         {tab === 'widgets' && (
           <>
             <div className="flex items-center justify-between gap-2">
@@ -345,15 +345,15 @@ export function WidgetCustomizerSheet({
                           </label>
                         )}
 
-                        {widget.id === 'daily_prompt' && (
+                        {widget.id === 'task_tracker' && (
                           <label className="flex items-center justify-between text-[11px] font-semibold text-[#2D2926] pt-0.5 cursor-pointer">
-                            <span>Show prompt category pill</span>
+                            <span>Show completed task count</span>
                             <input
                               type="checkbox"
-                              checked={widget.options?.showCategoryBadge !== false}
+                              checked={widget.options?.showCompletedCount !== false}
                               onChange={(e) =>
-                                handlePatch('daily_prompt', {
-                                  options: { showCategoryBadge: e.target.checked },
+                                handlePatch('task_tracker', {
+                                  options: { showCompletedCount: e.target.checked },
                                 })
                               }
                               className="w-4 h-4 accent-[#2D2926]"

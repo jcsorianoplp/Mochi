@@ -35,15 +35,14 @@ export const BRUSH_SIZES = [
   { name: 'Bold', value: 22 },
 ] as const;
 
+// Bounded Path2D outline cache to avoid re-running perfect-freehand on committed strokes
+const strokePathCache = new Map<string, Path2D>();
+const MAX_PATH_CACHE = 400;
+
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
-/**
- * Computes a uniform, aspect-ratio-preserving coordinate viewport centered inside
- * any container width/height so strokes and stickers never stretch between tall
- * Android/iOS phones, compact screens, and 4:3 tablets.
- */
 export function computeCanvasViewport(
   containerWidth: number,
   containerHeight: number
@@ -138,6 +137,49 @@ export function getStrokeSvgPath(
   return getSvgPathFromStroke(outline);
 }
 
+function getCachedStrokePath2D(
+  stroke: CanvasStroke,
+  width: number,
+  height: number,
+  useCache: boolean
+): Path2D | null {
+  if (typeof Path2D === 'undefined') return null;
+
+  if (useCache) {
+    const cacheKey = `${stroke.id}:${stroke.points.length}:${width}x${height}`;
+    const hit = strokePathCache.get(cacheKey);
+    if (hit) return hit;
+
+    const pathStr = getStrokeSvgPath(stroke, width, height);
+    if (!pathStr) return null;
+    const path = new Path2D(pathStr);
+
+    if (strokePathCache.size >= MAX_PATH_CACHE) {
+      const oldestKey = strokePathCache.keys().next().value;
+      if (oldestKey) strokePathCache.delete(oldestKey);
+    }
+    strokePathCache.set(cacheKey, path);
+    return path;
+  }
+
+  const pathStr = getStrokeSvgPath(stroke, width, height);
+  return pathStr ? new Path2D(pathStr) : null;
+}
+
+export function renderSingleStrokeToContext(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  stroke: CanvasStroke,
+  paperColor: string,
+  useCache = false
+): void {
+  const path = getCachedStrokePath2D(stroke, width, height, useCache);
+  if (!path) return;
+  ctx.fillStyle = stroke.isEraser ? paperColor || '#FFFDF5' : stroke.color;
+  ctx.fill(path);
+}
+
 export function popLastStroke(strokes: CanvasStroke[]): CanvasStroke[] {
   if (strokes.length === 0) return strokes;
   return strokes.slice(0, -1);
@@ -161,15 +203,17 @@ export function renderCanvasToContext(
   height: number,
   state: Pick<CanvasState, 'paper_color' | 'strokes' | 'stickers'>,
   loadedImages: Record<string, HTMLImageElement>,
-  includeDotGrid = true
+  includeDotGrid = true,
+  fillBackground = true
 ): void {
   const vp = computeCanvasViewport(width, height);
 
   ctx.clearRect(0, 0, width, height);
-  ctx.fillStyle = state.paper_color || '#FFFDF5';
-  ctx.fillRect(0, 0, width, height);
+  if (fillBackground) {
+    ctx.fillStyle = state.paper_color || '#FFFDF5';
+    ctx.fillRect(0, 0, width, height);
+  }
 
-  // Full-bleed paper dot grid across the whole card (no letterbox bars)
   if (includeDotGrid) {
     ctx.fillStyle = 'rgba(45, 41, 38, 0.08)';
     const step = Math.max(18, 36 * vp.scale);
@@ -182,7 +226,6 @@ export function renderCanvasToContext(
     }
   }
 
-  // Uniform-scaled stickers inside the centered drawing viewport
   for (const sticker of state.stickers) {
     const img = loadedImages[sticker.id];
     const sx = vp.offsetX + sticker.x * vp.scale;
@@ -195,13 +238,17 @@ export function renderCanvasToContext(
     ctx.translate(sx + sw / 2, sy + sh / 2);
     ctx.rotate((sticker.rotation * Math.PI) / 180);
 
-    ctx.shadowColor = 'rgba(45, 41, 38, 0.14)';
-    ctx.shadowBlur = 10 * vp.scale;
-    ctx.shadowOffsetY = 4 * vp.scale;
+    // Crisp lightweight polaroid border (avoids expensive software shadowBlur on Android GPUs)
+    ctx.fillStyle = 'rgba(45, 41, 38, 0.10)';
+    ctx.fillRect(
+      -sw / 2 - pad + 2 * vp.scale,
+      -sh / 2 - pad + 4 * vp.scale,
+      sw + pad * 2,
+      sh + pad * 2.6
+    );
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(-sw / 2 - pad, -sh / 2 - pad, sw + pad * 2, sh + pad * 2.6);
 
-    ctx.shadowColor = 'transparent';
     if (img && img.complete && img.naturalWidth > 0) {
       ctx.drawImage(img, -sw / 2, -sh / 2, sw, sh);
     } else {
@@ -211,12 +258,9 @@ export function renderCanvasToContext(
     ctx.restore();
   }
 
+  const paper = state.paper_color || '#FFFDF5';
   for (const stroke of state.strokes) {
-    const pathString = getStrokeSvgPath(stroke, width, height);
-    if (!pathString || typeof Path2D === 'undefined') continue;
-    const path = new Path2D(pathString);
-    ctx.fillStyle = stroke.isEraser ? state.paper_color || '#FFFDF5' : stroke.color;
-    ctx.fill(path);
+    renderSingleStrokeToContext(ctx, width, height, stroke, paper, true);
   }
 }
 

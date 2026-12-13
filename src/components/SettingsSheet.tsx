@@ -70,8 +70,8 @@ const NOTIFICATION_CATEGORIES: {
   { key: 'nudge', label: 'Thinking-of-You Pings', desc: 'Haptic squeeze alerts' },
   { key: 'status', label: 'Status Updates', desc: 'When partner taps a status pill' },
   { key: 'doodle', label: 'Sticky Note Doodles', desc: 'Throttled alerts for new sketches' },
-  { key: 'note', label: 'Pinned Mini-Note', desc: 'When the pinned text note changes' },
-  { key: 'prompt', label: "Today's Question", desc: 'Replies & reveal unlocks' },
+  { key: 'note', label: 'Shared Note', desc: 'When your partner posts a top note' },
+  { key: 'task', label: 'Task Reminders & Updates', desc: 'Due-date alerts & new shared tasks' },
 ];
 
 const DENSITY_CHIPS: { value: DensityPreference; label: string }[] = [

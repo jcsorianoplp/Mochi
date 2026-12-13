@@ -72,9 +72,9 @@ export function buildPushPayload(
     case 'prompt':
       return {
         kind,
-        title: `${safeName} answered today's prompt`,
-        body: cleanDetail || 'Reply to reveal both answers ✨',
-        url: '/?action=prompt',
+        title: `${safeName} checked in`,
+        body: cleanDetail || 'Open Mochi to see what is new ✨',
+        url: '/',
         tag: 'mochi-prompt',
         vibrate: [70, 50, 70],
         forceAlert,
@@ -83,11 +83,25 @@ export function buildPushPayload(
     case 'note':
       return {
         kind,
-        title: `Pinned note from ${safeName}`,
-        body: cleanDetail || 'Left a new Pinned Mini-Note on Mochi 📌',
+        title: `📌 Note from ${safeName}`,
+        body: cleanDetail || 'Left a new Shared Note on Mochi 📌',
         url: '/?action=note',
         tag: 'mochi-note',
         vibrate: [60, 40, 80],
+        forceAlert,
+        timestamp,
+      };
+    case 'task':
+      return {
+        kind,
+        title:
+          safeName === 'Mochi Reminder'
+            ? '⏰ Mochi Task Reminder'
+            : `📋 Task update from ${safeName}`,
+        body: cleanDetail || 'Check your shared task tracker on Mochi ✅',
+        url: '/?action=tasks',
+        tag: 'mochi-task',
+        vibrate: [90, 60, 90],
         forceAlert,
         timestamp,
       };

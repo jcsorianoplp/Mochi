@@ -8,56 +8,65 @@ import {
   updateWidgetConfig,
 } from './widgets';
 
-describe('widgets registry and preferences', () => {
-  it('returns 5 default v1 widgets in deterministic order', () => {
+describe('widgets registry and preferences (v2)', () => {
+  it('places Shared Note at top before Fridge Sticky Note and Task Tracker below Status Pills', () => {
     const prefs = getDefaultWidgetPreferences();
-    expect(prefs.version).toBe(1);
+    expect(prefs.version).toBe(2);
     expect(prefs.density).toBe('auto');
     expect(prefs.theme).toBe('classic');
     expect(prefs.widgets.map((w) => w.id)).toEqual([
       'presence',
-      'canvas',
       'mini_note',
+      'canvas',
       'status_pills',
-      'daily_prompt',
+      'task_tracker',
     ]);
   });
 
-  it('normalizes partial or corrupted payloads safely', () => {
-    const normalized = normalizeWidgetPreferences({
-      density: 'invalid',
+  it('migrates legacy v1 prefs to v2 order while preserving theme and tint', () => {
+    const migrated = normalizeWidgetPreferences({
+      version: 1,
+      density: 'compact',
       theme: 'matcha',
       widgets: [
-        { id: 'mini_note', enabled: true, order: 0, size: 'expanded', surface: 'blush' },
-        { id: 'unknown_widget', enabled: true, order: 1 },
+        { id: 'presence', enabled: true, order: 0, size: 'standard', surface: 'default' },
+        { id: 'canvas', enabled: true, order: 1, size: 'expanded', surface: 'butter' },
+        { id: 'mini_note', enabled: true, order: 2, size: 'standard', surface: 'blush' },
+        { id: 'daily_prompt', enabled: true, order: 4, size: 'standard', surface: 'default' },
       ],
     });
 
-    expect(normalized.density).toBe('auto');
-    expect(normalized.theme).toBe('matcha');
-    expect(normalized.widgets).toHaveLength(5);
-    expect(normalized.widgets[0].id).toBe('mini_note');
-    expect(normalized.widgets[0].size).toBe('expanded');
-    expect(normalized.widgets[0].surface).toBe('blush');
-  });
-
-  it('reorders, toggles, and updates individual widget configs safely', () => {
-    const base = getDefaultWidgetPreferences().widgets;
-    const movedUp = reorderWidget(base, 'mini_note', 'up');
-    expect(movedUp.map((w) => w.id)).toEqual([
+    expect(migrated.version).toBe(2);
+    expect(migrated.density).toBe('compact');
+    expect(migrated.theme).toBe('matcha');
+    expect(migrated.widgets.map((w) => w.id)).toEqual([
       'presence',
       'mini_note',
       'canvas',
       'status_pills',
-      'daily_prompt',
+      'task_tracker',
+    ]);
+    expect(migrated.widgets.find((w) => w.id === 'mini_note')?.surface).toBe('blush');
+    expect(migrated.widgets.find((w) => w.id === 'canvas')?.size).toBe('expanded');
+  });
+
+  it('reorders, toggles, and updates individual widget configs safely', () => {
+    const base = getDefaultWidgetPreferences().widgets;
+    const movedUp = reorderWidget(base, 'task_tracker', 'up');
+    expect(movedUp.map((w) => w.id)).toEqual([
+      'presence',
+      'mini_note',
+      'canvas',
+      'task_tracker',
+      'status_pills',
     ]);
 
-    const toggled = toggleWidget(movedUp, 'mini_note');
-    expect(toggled.find((w) => w.id === 'mini_note')?.enabled).toBe(false);
+    const toggled = toggleWidget(movedUp, 'task_tracker');
+    expect(toggled.find((w) => w.id === 'task_tracker')?.enabled).toBe(false);
 
     // Prevent disabling the last remaining enabled widget
     let reduced = toggled;
-    for (const id of ['canvas', 'status_pills', 'daily_prompt', 'presence'] as const) {
+    for (const id of ['canvas', 'status_pills', 'mini_note', 'presence'] as const) {
       reduced = toggleWidget(reduced, id);
     }
     expect(reduced.filter((w) => w.enabled)).toHaveLength(1);
@@ -73,8 +82,8 @@ describe('widgets registry and preferences', () => {
     expect(canvasWidget?.options?.showDotGrid).toBe(false);
   });
 
-  it('normalizes shared mini-note widget data and enforces length cap', () => {
-    const longText = 'a'.repeat(250);
+  it('normalizes shared mini-note widget data up to 240 chars', () => {
+    const longText = 'a'.repeat(300);
     const shared = normalizeSharedWidgets({
       miniNote: {
         text: longText,
@@ -83,7 +92,7 @@ describe('widgets registry and preferences', () => {
         updated_at: '2026-12-13T00:00:00Z',
       },
     });
-    expect(shared.miniNote?.text).toHaveLength(180);
+    expect(shared.miniNote?.text).toHaveLength(240);
     expect(shared.miniNote?.updated_by_name).toBe('Mina');
   });
 });

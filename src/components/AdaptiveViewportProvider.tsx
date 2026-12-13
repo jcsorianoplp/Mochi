@@ -49,6 +49,11 @@ export function AdaptiveViewportProvider({
     useState<DensityPreference>('auto');
   const [theme, setThemeState] = useState<BoardTheme>('classic');
   const rafIdRef = useRef<number | null>(null);
+  const lastCssRef = useRef<{ vh: number; vw: number; kb: number }>({
+    vh: -1,
+    vw: -1,
+    kb: -1,
+  });
 
   const setDensityPreference = useCallback((pref: DensityPreference) => {
     setDensityPreferenceState(pref);
@@ -63,7 +68,6 @@ export function AdaptiveViewportProvider({
     [densityPreference, metrics]
   );
 
-  // Sync discrete data attributes for CSS tokens
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
@@ -77,10 +81,14 @@ export function AdaptiveViewportProvider({
     root.dataset.theme = theme;
   }, [effectiveDensity, metrics, theme]);
 
-  // Real-time visualViewport + window measurement (throttled via rAF)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    // Cache platform once per load (never changes)
+    const platform = detectPlatform(
+      window.navigator.userAgent,
+      window.navigator.maxTouchPoints || 0
+    );
     const standaloneMql = window.matchMedia('(display-mode: standalone)');
 
     const measure = () => {
@@ -92,25 +100,23 @@ export function AdaptiveViewportProvider({
       const visualH = vv ? Math.round(vv.height) : layoutH;
       const visualOffsetTop = vv ? vv.offsetTop : 0;
 
-      const platform = detectPlatform(
-        window.navigator.userAgent,
-        window.navigator.maxTouchPoints || 0
-      );
       const isStandalone =
         standaloneMql.matches ||
         (window.navigator as unknown as { standalone?: boolean }).standalone === true;
 
       const keyboardInset = computeKeyboardInset(layoutH, visualH, visualOffsetTop);
       const keyboardOpen = isKeyboardLikelyOpen(keyboardInset, platform);
+      const effectiveKb = keyboardOpen ? keyboardInset : 0;
 
-      // Update CSS custom properties directly on :root without forcing React re-renders on pixel jitter
-      const root = document.documentElement;
-      root.style.setProperty('--app-vh', `${visualH}px`);
-      root.style.setProperty('--app-vw', `${visualW}px`);
-      root.style.setProperty(
-        '--keyboard-inset',
-        keyboardOpen ? `${keyboardInset}px` : '0px'
-      );
+      // Guard CSS variable writes so Android scroll frames do zero redundant style recalculation
+      const last = lastCssRef.current;
+      if (last.vh !== visualH || last.vw !== visualW || last.kb !== effectiveKb) {
+        lastCssRef.current = { vh: visualH, vw: visualW, kb: effectiveKb };
+        const root = document.documentElement;
+        root.style.setProperty('--app-vh', `${visualH}px`);
+        root.style.setProperty('--app-vw', `${visualW}px`);
+        root.style.setProperty('--keyboard-inset', `${effectiveKb}px`);
+      }
 
       const widthClass = classifyWidth(visualW);
       const heightClass = classifyHeight(visualH);
@@ -139,7 +145,7 @@ export function AdaptiveViewportProvider({
           displayMode,
           orientation,
           keyboardOpen,
-          keyboardInset: keyboardOpen ? keyboardInset : 0,
+          keyboardInset: effectiveKb,
         };
       });
     };
@@ -154,7 +160,6 @@ export function AdaptiveViewportProvider({
     window.addEventListener('resize', scheduleMeasure, { passive: true });
     window.addEventListener('orientationchange', scheduleMeasure, { passive: true });
     window.visualViewport?.addEventListener('resize', scheduleMeasure, { passive: true });
-    window.visualViewport?.addEventListener('scroll', scheduleMeasure, { passive: true });
     standaloneMql.addEventListener?.('change', scheduleMeasure);
 
     return () => {
@@ -164,7 +169,6 @@ export function AdaptiveViewportProvider({
       window.removeEventListener('resize', scheduleMeasure);
       window.removeEventListener('orientationchange', scheduleMeasure);
       window.visualViewport?.removeEventListener('resize', scheduleMeasure);
-      window.visualViewport?.removeEventListener('scroll', scheduleMeasure);
       standaloneMql.removeEventListener?.('change', scheduleMeasure);
     };
   }, []);

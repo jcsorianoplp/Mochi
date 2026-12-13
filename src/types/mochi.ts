@@ -4,10 +4,10 @@ export type BoardTheme = 'classic' | 'strawberry' | 'matcha' | 'butter';
 
 export type WidgetId =
   | 'presence'
+  | 'mini_note'
   | 'canvas'
   | 'status_pills'
-  | 'daily_prompt'
-  | 'mini_note';
+  | 'task_tracker';
 
 export type WidgetSize = 'compact' | 'standard' | 'expanded';
 export type WidgetSurface =
@@ -28,7 +28,7 @@ export interface WidgetConfigItem {
 }
 
 export interface UserWidgetPreferences {
-  version: 1;
+  version: 2;
   density: DensityPreference;
   theme: BoardTheme;
   widgets: WidgetConfigItem[];
@@ -40,6 +40,7 @@ export interface NotificationPrefs {
   doodle: boolean;
   prompt: boolean;
   note: boolean;
+  task: boolean;
 }
 
 export interface MiniNoteData {
@@ -53,10 +54,30 @@ export interface SharedWidgetsData {
   miniNote?: MiniNoteData;
 }
 
+export type TaskAssignee = 'both' | 'creator' | 'partner';
+
+export interface SharedTask {
+  id: string;
+  room_id: string;
+  created_by: string | null;
+  assigned_to: TaskAssignee;
+  title: string;
+  notes: string;
+  due_at: string | null;
+  reminder_enabled: boolean;
+  reminder_offset_minutes: number;
+  remind_at: string | null;
+  reminder_sent_at: string | null;
+  completed: boolean;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface WidgetCardConfig {
   size: 'small' | 'medium';
   theme: BoardTheme;
-  show: 'combo' | 'status' | 'note' | 'prompt';
+  show: 'combo' | 'status' | 'note' | 'tasks';
 }
 
 export interface WidgetFeedSnapshot {
@@ -81,11 +102,10 @@ export interface WidgetFeedSnapshot {
     updatedByName: string | null;
     updatedAt: string | null;
   } | null;
-  dailyPrompt: {
-    question: string;
-    myAnswered: boolean;
-    partnerAnswered: boolean;
-    revealed: boolean;
+  nextTask: {
+    title: string;
+    dueAt: string | null;
+    openCount: number;
   } | null;
 }
 
@@ -198,7 +218,7 @@ export interface PromptJournalEntry {
   responses: PromptJournalResponse[];
 }
 
-export type PingKind = 'nudge' | 'status' | 'doodle' | 'prompt' | 'note';
+export type PingKind = 'nudge' | 'status' | 'doodle' | 'prompt' | 'note' | 'task';
 
 export interface PingEvent {
   id: string;

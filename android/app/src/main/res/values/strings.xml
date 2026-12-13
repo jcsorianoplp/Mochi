@@ -11,6 +11,6 @@
     <string name="shortcut_draw_long">Draw on Fridge Sticky Note</string>
     <string name="shortcut_note_short">Mini-Note</string>
     <string name="shortcut_note_long">Edit Pinned Mini-Note</string>
-    <string name="shortcut_prompt_short">Question</string>
-    <string name="shortcut_prompt_long">Answer Today\'s Question</string>
+    <string name="shortcut_prompt_short">Tasks</string>
+    <string name="shortcut_prompt_long">Open Shared Task Tracker</string>
 </resources>

@@ -9,7 +9,7 @@ import type {
   WidgetSurface,
 } from '@/types/mochi';
 
-export const WIDGET_PREFS_STORAGE_KEY = 'mochi:widget-prefs:v1';
+export const WIDGET_PREFS_STORAGE_KEY = 'mochi:widget-prefs:v2';
 
 export interface WidgetCatalogEntry {
   id: WidgetId;
@@ -28,16 +28,16 @@ export const WIDGET_CATALOG: WidgetCatalogEntry[] = [
     defaultSize: 'standard',
   },
   {
-    id: 'canvas',
-    name: 'Fridge Sticky Note',
-    description: 'Shared real-time drawing pad and photo sticker board.',
+    id: 'mini_note',
+    name: 'Shared Note',
+    description: 'Pinned note right at the top—appears in your partner notifications & phone widget.',
     defaultEnabled: true,
     defaultSize: 'standard',
   },
   {
-    id: 'mini_note',
-    name: 'Pinned Mini-Note',
-    description: 'A quick synced text sticky note for sweet reminders or grocery runs.',
+    id: 'canvas',
+    name: 'Fridge Sticky Note',
+    description: 'Shared real-time drawing pad and photo sticker board.',
     defaultEnabled: true,
     defaultSize: 'standard',
   },
@@ -49,9 +49,9 @@ export const WIDGET_CATALOG: WidgetCatalogEntry[] = [
     defaultSize: 'standard',
   },
   {
-    id: 'daily_prompt',
-    name: "Today's Question",
-    description: 'Daily 1-question check-in that unlocks when both partners reply.',
+    id: 'task_tracker',
+    name: 'Task Tracker & Reminders',
+    description: 'Shared tasks with due dates, phone reminders, and Google Calendar sync.',
     defaultEnabled: true,
     defaultSize: 'standard',
   },
@@ -158,20 +158,20 @@ export function getDefaultWidgetOptions(
   switch (id) {
     case 'presence':
       return { showTimestamp: true, showMyStatus: true };
-    case 'canvas':
-      return { showDotGrid: true };
     case 'mini_note':
       return { handwritingFont: true };
+    case 'canvas':
+      return { showDotGrid: true };
     case 'status_pills':
       return { wrapLayout: false };
-    case 'daily_prompt':
-      return { showCategoryBadge: true };
+    case 'task_tracker':
+      return { showCompletedCount: true };
   }
 }
 
 export function getDefaultWidgetPreferences(): UserWidgetPreferences {
   return {
-    version: 1,
+    version: 2,
     density: 'auto',
     theme: 'classic',
     widgets: WIDGET_CATALOG.map((entry, idx) => ({
@@ -197,6 +197,9 @@ export function normalizeWidgetPreferences(raw: unknown): UserWidgetPreferences 
     ? (obj.theme as BoardTheme)
     : defaults.theme;
 
+  // Migrate legacy v1 layouts to v2 default order (Notes at top, Task Tracker below Status)
+  // while preserving user's density, theme, and per-widget surface/size/options
+  const isLegacyVersion = obj.version !== 2;
   const rawList = Array.isArray(obj.widgets) ? obj.widgets : [];
   const byId = new Map<WidgetId, WidgetConfigItem>();
 
@@ -206,6 +209,7 @@ export function normalizeWidgetPreferences(raw: unknown): UserWidgetPreferences 
     const id = rec.id as WidgetId;
     if (!VALID_WIDGET_IDS.includes(id) || byId.has(id)) continue;
 
+    const defaultIdx = WIDGET_CATALOG.findIndex((c) => c.id === id);
     const defaultOptions = getDefaultWidgetOptions(id);
     const mergedOptions: Record<string, string | number | boolean> = {
       ...defaultOptions,
@@ -225,7 +229,11 @@ export function normalizeWidgetPreferences(raw: unknown): UserWidgetPreferences 
     byId.set(id, {
       id,
       enabled: typeof rec.enabled === 'boolean' ? rec.enabled : true,
-      order: typeof rec.order === 'number' && Number.isFinite(rec.order) ? rec.order : 99,
+      order: isLegacyVersion
+        ? defaultIdx
+        : typeof rec.order === 'number' && Number.isFinite(rec.order)
+        ? rec.order
+        : defaultIdx,
       size: VALID_WIDGET_SIZES.includes(rec.size as WidgetSize)
         ? (rec.size as WidgetSize)
         : 'standard',
@@ -238,7 +246,7 @@ export function normalizeWidgetPreferences(raw: unknown): UserWidgetPreferences 
 
   for (const def of defaults.widgets) {
     if (!byId.has(def.id)) {
-      byId.set(def.id, { ...def, order: byId.size + 10 });
+      byId.set(def.id, { ...def });
     }
   }
 
@@ -246,14 +254,13 @@ export function normalizeWidgetPreferences(raw: unknown): UserWidgetPreferences 
     .sort((a, b) => a.order - b.order)
     .map((item, index) => ({ ...item, order: index }));
 
-  // Guarantee at least one widget remains enabled
   if (!sorted.some((w) => w.enabled)) {
     const presence = sorted.find((w) => w.id === 'presence') || sorted[0];
     if (presence) presence.enabled = true;
   }
 
   return {
-    version: 1,
+    version: 2,
     density,
     theme,
     widgets: sorted,
@@ -268,7 +275,7 @@ export function normalizeSharedWidgets(raw: unknown): SharedWidgetsData {
   const noteObj = rawNote as Record<string, unknown>;
   return {
     miniNote: {
-      text: typeof noteObj.text === 'string' ? noteObj.text.slice(0, 180) : '',
+      text: typeof noteObj.text === 'string' ? noteObj.text.slice(0, 240) : '',
       updated_by: typeof noteObj.updated_by === 'string' ? noteObj.updated_by : null,
       updated_by_name:
         typeof noteObj.updated_by_name === 'string' ? noteObj.updated_by_name : null,
@@ -302,7 +309,6 @@ export function toggleWidget(
   const enabledCount = widgets.filter((w) => w.enabled).length;
   const target = widgets.find((w) => w.id === id);
   if (!target) return widgets;
-  // Prevent disabling the last remaining enabled widget
   if (target.enabled && enabledCount <= 1) return widgets;
 
   return widgets.map((w) =>
@@ -358,6 +364,7 @@ export function saveCachedWidgetPreferences(
     // Ignore quota/private-mode storage errors
   }
 }
+
 export const DEFAULT_WIDGET_CARD_CONFIG = {
   size: 'medium' as const,
   theme: 'classic' as const,

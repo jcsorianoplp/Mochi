@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Archive, Check, Copy, Heart, LayoutGrid, Settings } from 'lucide-react';
 import { formatRelativeTime } from '@/lib/time';
 import { WIDGET_SURFACE_META } from '@/lib/widgets';
@@ -22,7 +22,7 @@ interface PresenceHeaderProps {
   showTimestamp?: boolean;
 }
 
-export function PresenceHeader({
+export const PresenceHeader = memo(function PresenceHeader({
   me,
   partner,
   inviteCode,
@@ -63,7 +63,7 @@ export function PresenceHeader({
   };
 
   return (
-    <header className="flex flex-col gap-1.5 w-full shrink-0">
+    <header className="widget-contain flex flex-col gap-1.5 w-full shrink-0">
       {/* Top row: Partner | Send Ping | You */}
       <div className="flex items-stretch gap-2 w-full">
         {/* Left: Partner status or invite code */}
@@ -127,7 +127,7 @@ export function PresenceHeader({
           onClick={onSendPing}
           disabled={pingCooldownSec > 0}
           aria-label="Send Thinking of You Ping"
-          className="relative shrink-0 min-h-[44px] px-3.5 rounded-2xl bg-[#2D2926] text-[#FAF7F2] flex flex-col items-center justify-center gap-0.5 shadow-sm active:scale-95 transition disabled:opacity-75"
+          className="relative shrink-0 min-h-[44px] px-3.5 rounded-2xl bg-[#2D2926] text-[#FAF7F2] flex flex-col items-center justify-center gap-0.5 shadow-sm active:scale-95 transition-transform disabled:opacity-75"
         >
           {pingAnimating && (
             <span className="absolute inset-0 rounded-2xl border-2 border-[#F4A5AE] animate-mochi-ripple pointer-events-none" />
@@ -172,7 +172,7 @@ export function PresenceHeader({
           onClick={onOpenArchive}
           aria-label="Open Fridge Archive and Journal"
           style={cardStyle}
-          className="relative min-h-[38px] px-2.5 py-1.5 rounded-2xl border text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition"
+          className="relative min-h-[38px] px-2.5 py-1.5 rounded-2xl border text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-transform"
         >
           <Archive className="w-3.5 h-3.5 text-[#7C726A] shrink-0" />
           <span className="truncate">Fridge</span>
@@ -188,7 +188,7 @@ export function PresenceHeader({
           onClick={onOpenCustomize}
           aria-label="Customize Widgets and Display"
           style={cardStyle}
-          className="min-h-[38px] px-2.5 py-1.5 rounded-2xl border text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition"
+          className="min-h-[38px] px-2.5 py-1.5 rounded-2xl border text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-transform"
         >
           <LayoutGrid className="w-3.5 h-3.5 text-[#E46E7D] shrink-0" />
           <span className="truncate">Widgets</span>
@@ -199,7 +199,7 @@ export function PresenceHeader({
           onClick={onOpenSettings}
           aria-label="Open Settings"
           style={cardStyle}
-          className="min-h-[38px] px-2.5 py-1.5 rounded-2xl border text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition"
+          className="min-h-[38px] px-2.5 py-1.5 rounded-2xl border text-xs font-semibold text-[#2D2926] hover:border-[#F4A5AE] flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition-transform"
         >
           <Settings className="w-3.5 h-3.5 text-[#7C726A] shrink-0" />
           <span className="truncate">Settings</span>
@@ -207,4 +207,4 @@ export function PresenceHeader({
       </div>
     </header>
   );
-}
+});

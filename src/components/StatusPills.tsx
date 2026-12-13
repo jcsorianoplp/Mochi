@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { AdaptiveSheet } from '@/components/AdaptiveSheet';
 import { WIDGET_SURFACE_META } from '@/lib/widgets';
@@ -21,7 +21,7 @@ interface StatusPillsProps {
 
 const QUICK_EMOJIS = ['🏠', '📚', '🍜', '🫂', '💭', '🎧', '😴', '✨', '☕', '🚶', '💻', '🧸'];
 
-export function StatusPills({
+export const StatusPills = memo(function StatusPills({
   presets,
   activeEmoji,
   activeLabel,
@@ -61,7 +61,7 @@ export function StatusPills({
   return (
     <>
       <div
-        className={`flex items-center gap-1.5 py-0.5 shrink-0 ${
+        className={`widget-contain flex items-center gap-1.5 py-0.5 shrink-0 ${
           wrapLayout ? 'flex-wrap' : 'overflow-x-auto no-scrollbar'
         }`}
       >
@@ -84,7 +84,7 @@ export function StatusPills({
                       borderColor: surfaceMeta.border,
                     }
               }
-              className={`shrink-0 rounded-full border font-semibold flex items-center gap-1.5 transition active:scale-95 ${pillPadding} ${
+              className={`shrink-0 rounded-full border font-semibold flex items-center gap-1.5 transition-transform active:scale-95 ${pillPadding} ${
                 isActive
                   ? 'text-[#2D2926] shadow-2xs'
                   : 'text-[#2D2926] hover:border-[#F4A5AE]'
@@ -99,7 +99,7 @@ export function StatusPills({
         <button
           type="button"
           onClick={() => setEditing(true)}
-          className={`shrink-0 rounded-full border border-dashed border-[#D3C8B8] bg-[#FAF7F2] font-semibold text-[#7C726A] flex items-center gap-1 hover:text-[#2D2926] active:scale-95 transition ${pillPadding}`}
+          className={`shrink-0 rounded-full border border-dashed border-[#D3C8B8] bg-[#FAF7F2] font-semibold text-[#7C726A] flex items-center gap-1 hover:text-[#2D2926] active:scale-95 transition-transform ${pillPadding}`}
         >
           <Pencil className="w-3 h-3" />
           Edit
@@ -173,4 +173,4 @@ export function StatusPills({
       </AdaptiveSheet>
     </>
   );
-}
+});

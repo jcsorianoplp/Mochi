@@ -6,9 +6,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Archive, LayoutGrid, Settings } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
-import { createDemoBundle, DEMO_PARTNER_ID } from '@/lib/demo-data';
-import { getLocalDateString } from '@/lib/prompts';
+import { createDemoBundle } from '@/lib/demo-data';
 import { resolveLayoutMode } from '@/lib/viewport';
+import { computeRemindAt } from '@/lib/tasks';
 import {
   loadCachedWidgetPreferences,
   normalizeSharedWidgets,
@@ -27,8 +27,11 @@ import { refreshNativeAndroidWidgets } from '@/lib/native-android';
 import { PresenceHeader } from '@/components/PresenceHeader';
 import { LiveCanvas } from '@/components/LiveCanvas';
 import { StatusPills } from '@/components/StatusPills';
-import { DailyPromptCard } from '@/components/DailyPromptCard';
 import { MiniNoteWidget } from '@/components/widgets/MiniNoteWidget';
+import {
+  TaskTrackerWidget,
+  type TaskInputPayload,
+} from '@/components/widgets/TaskTrackerWidget';
 import { InstallGuideBanner } from '@/components/InstallGuideBanner';
 import { PushPermissionBanner } from '@/components/PushPermissionBanner';
 import { AppUpdateBanner } from '@/components/AppUpdateBanner';
@@ -47,7 +50,6 @@ import type { PushStatusInfo, TestPushOutcome } from '@/components/SettingsSheet
 import type {
   CanvasState,
   CanvasStroke,
-  DailyPromptState,
   DensityPreference,
   DoodleArchiveItem,
   NotificationPrefs,
@@ -56,6 +58,7 @@ import type {
   PromptJournalEntry,
   Room,
   RoomMember,
+  SharedTask,
   SharedWidgetsData,
   StatusPreset,
   UserWidgetPreferences,
@@ -78,7 +81,7 @@ const WidgetCustomizerSheet = dynamic(
   { ssr: false }
 );
 
-export type ShortcutAction = 'ping' | 'draw' | 'note' | 'prompt' | 'widgets';
+export type ShortcutAction = 'ping' | 'draw' | 'note' | 'tasks' | 'widgets';
 
 interface MochiBoardProps {
   demoMode?: boolean;
@@ -88,8 +91,8 @@ interface MochiBoardProps {
   initialPartner?: RoomMember | null;
   initialPresets?: StatusPreset[];
   initialCanvas?: CanvasState;
-  initialPrompt?: DailyPromptState | null;
   initialArchive?: DoodleArchiveItem[];
+  initialTasks?: SharedTask[];
 }
 
 export function MochiBoard({
@@ -100,8 +103,8 @@ export function MochiBoard({
   initialPartner = null,
   initialPresets = [],
   initialCanvas,
-  initialPrompt = null,
   initialArchive = [],
+  initialTasks = [],
 }: MochiBoardProps) {
   const router = useRouter();
   const { metrics, setDensityPreference, setTheme } = useAdaptiveViewport();
@@ -118,8 +121,8 @@ export function MochiBoard({
   const [canvasState, setCanvasState] = useState<CanvasState>(
     () => initialCanvas || demoDefaults!.canvas
   );
-  const [promptState, setPromptState] = useState<DailyPromptState | null>(() =>
-    demoMode ? demoDefaults!.prompt : initialPrompt
+  const [tasks, setTasks] = useState<SharedTask[]>(() =>
+    demoMode ? demoDefaults!.tasks : initialTasks
   );
   const [archive, setArchive] = useState<DoodleArchiveItem[]>(() =>
     demoMode ? demoDefaults!.archive : initialArchive
@@ -144,13 +147,16 @@ export function MochiBoard({
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(initialAction === 'widgets');
-  const [customizeInitialTab, setCustomizeInitialTab] = useState<'widgets' | 'display' | 'homescreen'>(initialAction === 'widgets' ? 'homescreen' : 'widgets');
+  const [customizeInitialTab, setCustomizeInitialTab] = useState<
+    'widgets' | 'display' | 'homescreen'
+  >(initialAction === 'widgets' ? 'homescreen' : 'widgets');
   const [drawModeActive, setDrawModeActive] = useState(initialAction === 'draw');
 
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatusInfo | null>(null);
-  const [installedAppVersion, setInstalledAppVersion] = useState<InstalledAppVersion | null>(null);
+  const [installedAppVersion, setInstalledAppVersion] =
+    useState<InstalledAppVersion | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<LatestAppRelease | null>(null);
   const [updateDownloading, setUpdateDownloading] = useState(false);
   const [updateProgress, setUpdateProgress] = useState(0);
@@ -165,9 +171,19 @@ export function MochiBoard({
   const prefsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastDoodlePushAtRef = useRef<number>(0);
   const shortcutHandledRef = useRef<boolean>(false);
+  const partnerNameRef = useRef<string>(partner?.display_name || 'Partner');
+  const sharedWidgetsRef = useRef<SharedWidgetsData>(sharedWidgets);
+  const presetsLengthRef = useRef<number>(presets.length);
+  const tasksRef = useRef<SharedTask[]>(tasks);
+  const reminderCheckInFlightRef = useRef<boolean>(false);
   const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(
     null
   );
+
+  partnerNameRef.current = partner?.display_name || 'Partner';
+  sharedWidgetsRef.current = sharedWidgets;
+  presetsLengthRef.current = presets.length;
+  tasksRef.current = tasks;
 
   const prefsScopeKey = demoMode ? 'demo' : me.user_id;
 
@@ -177,6 +193,7 @@ export function MochiBoard({
     const hasDbWidgets =
       !demoMode &&
       me.widget_preferences &&
+      me.widget_preferences.version === 2 &&
       Array.isArray(me.widget_preferences.widgets) &&
       me.widget_preferences.widgets.length > 0;
     if (demoMode || !hasDbWidgets) {
@@ -231,6 +248,35 @@ export function MochiBoard({
     }
   }, [demoMode]);
 
+  const checkDueTaskReminders = useCallback(async () => {
+    if (demoMode || reminderCheckInFlightRef.current) return;
+    const nowMs = Date.now();
+    const hasDueReminder = tasksRef.current.some(
+      (t) =>
+        !t.completed &&
+        t.reminder_enabled &&
+        t.remind_at &&
+        !t.reminder_sent_at &&
+        Date.parse(t.remind_at) <= nowMs
+    );
+    if (!hasDueReminder) return;
+
+    reminderCheckInFlightRef.current = true;
+    try {
+      const res = await fetch('/api/tasks/check-reminders', { method: 'POST' });
+      if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { notifiedTasks?: number };
+        if (data.notifiedTasks && data.notifiedTasks > 0) {
+          showToast('Task reminder sent to your phone ⏰');
+        }
+      }
+    } catch {
+      // Ignore transient offline errors
+    } finally {
+      reminderCheckInFlightRef.current = false;
+    }
+  }, [demoMode, showToast]);
+
   const pushCapability: PushCapabilityState = useMemo(() => {
     if (typeof window === 'undefined') return 'ready';
     return detectPushCapability({
@@ -254,15 +300,24 @@ export function MochiBoard({
     }
 
     clearAppBadge();
+    void checkDueTaskReminders();
+
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         clearAppBadge();
+        void checkDueTaskReminders();
         if ('Notification' in window) {
           setPushPermission(Notification.permission);
         }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
+
+    const reminderTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkDueTaskReminders();
+      }
+    }, 60000);
 
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker
@@ -292,8 +347,9 @@ export function MochiBoard({
 
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(reminderTimer);
     };
-  }, [clearAppBadge, demoMode, refreshPushStatus]);
+  }, [checkDueTaskReminders, clearAppBadge, demoMode, refreshPushStatus]);
 
   // Check for native Android APK updates on app open + listen for download progress
   useEffect(() => {
@@ -374,7 +430,6 @@ export function MochiBoard({
       };
     }
 
-    // Web / iPhone PWA: check Service Worker for fresh deployment
     try {
       if ('serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
@@ -427,13 +482,6 @@ export function MochiBoard({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode]);
-
-  const refreshPromptState = useCallback(async () => {
-    if (!supabase || demoMode) return;
-    const todayDate = getLocalDateString(room.timezone || 'Asia/Manila');
-    const { data } = await supabase.rpc('get_daily_prompt_state', { p_date: todayDate });
-    if (data) setPromptState(data as DailyPromptState);
-  }, [demoMode, room.timezone, supabase]);
 
   useEffect(() => {
     if (!supabase || demoMode) return;
@@ -493,29 +541,54 @@ export function MochiBoard({
       )
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'pings', filter: `room_id=eq.${room.id}` },
+        { event: '*', schema: 'public', table: 'shared_tasks', filter: `room_id=eq.${room.id}` },
         (payload) => {
-          const ping = payload.new as PingEvent | undefined;
-          if (!ping || ping.sender_id === me.user_id) return;
-          if (ping.kind === 'nudge') {
-            triggerHaptic([80, 50, 80, 50, 180]);
-            setPingAnimating(true);
-            setTimeout(() => setPingAnimating(false), 900);
-            showToast(`${partner?.display_name || 'Partner'} is thinking of you 💗`);
-          } else if (ping.kind === 'status' && ping.message) {
-            showToast(`${partner?.display_name || 'Partner'}: ${ping.message}`);
-          } else if (ping.kind === 'doodle') {
-            showToast(`${partner?.display_name || 'Partner'} updated the sticky note 🎨`);
-          } else if (ping.kind === 'note') {
-            showToast(`${partner?.display_name || 'Partner'} pinned a mini-note 📌`);
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as { id?: string } | undefined;
+            if (!oldRow?.id) return;
+            setTasks((prev) => prev.filter((t) => t.id !== oldRow.id));
+            return;
           }
+          const nextRow = payload.new as SharedTask | undefined;
+          if (!nextRow?.id) return;
+          setTasks((prev) => {
+            const exists = prev.some((t) => t.id === nextRow.id);
+            if (exists) {
+              return prev.map((t) => (t.id === nextRow.id ? nextRow : t));
+            }
+            return [nextRow, ...prev];
+          });
         }
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'prompt_responses', filter: `room_id=eq.${room.id}` },
-        () => {
-          refreshPromptState();
+        { event: 'INSERT', schema: 'public', table: 'pings', filter: `room_id=eq.${room.id}` },
+        (payload) => {
+          const ping = payload.new as PingEvent | undefined;
+          if (!ping || ping.sender_id === me.user_id) return;
+          const pName = partnerNameRef.current;
+          if (ping.kind === 'nudge') {
+            triggerHaptic([80, 50, 80, 50, 180]);
+            setPingAnimating(true);
+            setTimeout(() => setPingAnimating(false), 900);
+            showToast(`${pName} is thinking of you 💗`);
+          } else if (ping.kind === 'status' && ping.message) {
+            showToast(`${pName}: ${ping.message}`);
+          } else if (ping.kind === 'doodle') {
+            showToast(`${pName} updated the sticky note 🎨`);
+          } else if (ping.kind === 'note') {
+            showToast(
+              ping.message
+                ? `📌 ${pName}: ${ping.message}`
+                : `${pName} updated the shared note 📌`
+            );
+          } else if (ping.kind === 'task') {
+            showToast(
+              ping.message
+                ? `📋 ${pName}: ${ping.message}`
+                : `${pName} updated your shared tasks 📋`
+            );
+          }
         }
       )
       .on(
@@ -545,8 +618,6 @@ export function MochiBoard({
     demoMode,
     hydrateArchiveUrls,
     me.user_id,
-    partner?.display_name,
-    refreshPromptState,
     room.id,
     showToast,
     supabase,
@@ -608,9 +679,9 @@ export function MochiBoard({
     triggerHaptic([60, 40, 120]);
 
     if (demoMode) {
-      showToast(`Sent a gentle ping to ${partner?.display_name || 'Mina'} 💗`);
+      showToast(`Sent a gentle ping to ${partnerNameRef.current || 'Mina'} 💗`);
       setTimeout(() => {
-        showToast(`${partner?.display_name || 'Mina'} squeezed you back! 🍓`);
+        showToast(`${partnerNameRef.current || 'Mina'} squeezed you back! 🍓`);
       }, 1600);
       return;
     }
@@ -629,7 +700,6 @@ export function MochiBoard({
     demoMode,
     me.user_id,
     notifyPartnerPush,
-    partner?.display_name,
     pingCooldownSec,
     room.id,
     showToast,
@@ -645,127 +715,380 @@ export function MochiBoard({
     }
   }, [handleSendPing, initialAction]);
 
-  function handleChangeWidgetPrefs(next: UserWidgetPreferences) {
-    setWidgetPrefs(next);
-    saveCachedWidgetPreferences(prefsScopeKey, next);
+  const handleChangeWidgetPrefs = useCallback(
+    (next: UserWidgetPreferences) => {
+      setWidgetPrefs(next);
+      saveCachedWidgetPreferences(prefsScopeKey, next);
 
-    if (demoMode || !supabase) return;
-    if (prefsSaveTimerRef.current) {
-      clearTimeout(prefsSaveTimerRef.current);
-    }
-    prefsSaveTimerRef.current = setTimeout(async () => {
-      await supabase
-        .from('room_members')
-        .update({ widget_preferences: next })
-        .eq('user_id', me.user_id);
-    }, 400);
-  }
-
-  function handleChangeDensity(density: DensityPreference) {
-    handleChangeWidgetPrefs({
-      ...widgetPrefs,
-      density,
-    });
-  }
-
-  function handleCommitCanvas(next: CanvasState, reason: 'stroke' | 'other' = 'other') {
-    setCanvasState(next);
-    if (demoMode || !supabase) return;
-
-    if (canvasSaveTimerRef.current) {
-      clearTimeout(canvasSaveTimerRef.current);
-    }
-    canvasSaveTimerRef.current = setTimeout(async () => {
-      await supabase
-        .from('canvas_state')
-        .update({
-          strokes: next.strokes,
-          stickers: next.stickers,
-          paper_color: next.paper_color,
-          updated_by: me.user_id,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('room_id', room.id);
-
-      if (reason === 'stroke') {
-        const now = Date.now();
-        if (shouldSendDoodlePush(lastDoodlePushAtRef.current, now)) {
-          lastDoodlePushAtRef.current = now;
-          void notifyPartnerPush('doodle', 'Left a new doodle on your sticky note 🎨');
-        }
+      if (demoMode || !supabase) return;
+      if (prefsSaveTimerRef.current) {
+        clearTimeout(prefsSaveTimerRef.current);
       }
-    }, 350);
-  }
+      prefsSaveTimerRef.current = setTimeout(async () => {
+        await supabase
+          .from('room_members')
+          .update({ widget_preferences: next })
+          .eq('user_id', me.user_id);
+      }, 400);
+    },
+    [demoMode, me.user_id, prefsScopeKey, supabase]
+  );
 
-  function handleBroadcastStroke(stroke: CanvasStroke) {
-    if (demoMode || !channelRef.current) return;
-    channelRef.current.send({
-      type: 'broadcast',
-      event: 'stroke_commit',
-      payload: { stroke },
-    });
-  }
+  const handleChangeDensity = useCallback(
+    (density: DensityPreference) => {
+      setWidgetPrefs((prev) => {
+        const next = { ...prev, density };
+        saveCachedWidgetPreferences(prefsScopeKey, next);
+        if (!demoMode && supabase) {
+          if (prefsSaveTimerRef.current) clearTimeout(prefsSaveTimerRef.current);
+          prefsSaveTimerRef.current = setTimeout(async () => {
+            await supabase
+              .from('room_members')
+              .update({ widget_preferences: next })
+              .eq('user_id', me.user_id);
+          }, 400);
+        }
+        return next;
+      });
+    },
+    [demoMode, me.user_id, prefsScopeKey, supabase]
+  );
 
-  async function handleSaveMiniNote(text: string) {
-    const cleaned = text.slice(0, 180);
-    const nextShared: SharedWidgetsData = {
-      ...sharedWidgets,
-      miniNote: {
-        text: cleaned,
-        updated_by: me.user_id,
-        updated_by_name: me.display_name,
-        updated_at: new Date().toISOString(),
-      },
-    };
-    setSharedWidgets(nextShared);
+  const handleCanvasModeChange = useCallback((mode: 'view' | 'draw') => {
+    setDrawModeActive(mode === 'draw');
+  }, []);
 
-    if (demoMode) {
-      showToast(cleaned ? 'Pinned Mini-Note updated 📌' : 'Pinned Mini-Note cleared');
-      return;
-    }
-    if (!supabase) return;
+  const handleCommitCanvas = useCallback(
+    (next: CanvasState, reason: 'stroke' | 'other' = 'other') => {
+      setCanvasState(next);
+      if (demoMode || !supabase) return;
 
-    const { error } = await supabase
-      .from('rooms')
-      .update({ shared_widgets: nextShared })
-      .eq('id', room.id);
+      if (canvasSaveTimerRef.current) {
+        clearTimeout(canvasSaveTimerRef.current);
+      }
+      canvasSaveTimerRef.current = setTimeout(async () => {
+        await supabase
+          .from('canvas_state')
+          .update({
+            strokes: next.strokes,
+            stickers: next.stickers,
+            paper_color: next.paper_color,
+            updated_by: me.user_id,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('room_id', room.id);
 
-    if (error) {
-      showToast('Could not save mini-note right now');
-      return;
-    }
+        if (reason === 'stroke') {
+          const now = Date.now();
+          if (shouldSendDoodlePush(lastDoodlePushAtRef.current, now)) {
+            lastDoodlePushAtRef.current = now;
+            void notifyPartnerPush('doodle', 'Left a new doodle on your sticky note 🎨');
+          }
+        }
+      }, 350);
+    },
+    [demoMode, me.user_id, notifyPartnerPush, room.id, supabase]
+  );
 
-    showToast(cleaned ? 'Pinned Mini-Note synced 📌' : 'Pinned Mini-Note cleared');
-    if (cleaned) {
-      await Promise.all([
-        supabase.from('pings').insert({
-          room_id: room.id,
-          sender_id: me.user_id,
-          kind: 'note',
-          message: cleaned.slice(0, 120),
-        }),
-        notifyPartnerPush('note', cleaned.slice(0, 120)),
-      ]);
+  const handleBroadcastStroke = useCallback(
+    (stroke: CanvasStroke) => {
+      if (demoMode || !channelRef.current) return;
+      channelRef.current.send({
+        type: 'broadcast',
+        event: 'stroke_commit',
+        payload: { stroke },
+      });
+    },
+    [demoMode]
+  );
+
+  const handleSaveMiniNote = useCallback(
+    async (text: string) => {
+      const cleaned = text.slice(0, 240);
+      const nextShared: SharedWidgetsData = {
+        ...sharedWidgetsRef.current,
+        miniNote: {
+          text: cleaned,
+          updated_by: me.user_id,
+          updated_by_name: me.display_name,
+          updated_at: new Date().toISOString(),
+        },
+      };
+      setSharedWidgets(nextShared);
+
+      if (demoMode) {
+        showToast(cleaned ? 'Shared Note updated 📌' : 'Shared Note cleared');
+        return;
+      }
+      if (!supabase) return;
+
+      const { error } = await supabase
+        .from('rooms')
+        .update({ shared_widgets: nextShared })
+        .eq('id', room.id);
+
+      if (error) {
+        showToast('Could not save shared note right now');
+        return;
+      }
+
+      showToast(cleaned ? 'Shared Note sent & synced 📌' : 'Shared Note cleared');
+      if (cleaned) {
+        await Promise.all([
+          supabase.from('pings').insert({
+            room_id: room.id,
+            sender_id: me.user_id,
+            kind: 'note',
+            message: cleaned.slice(0, 140),
+          }),
+          notifyPartnerPush('note', cleaned.slice(0, 160)),
+        ]);
+      }
       void refreshNativeAndroidWidgets();
-    }
-  }
+    },
+    [demoMode, me.display_name, me.user_id, notifyPartnerPush, room.id, showToast, supabase]
+  );
 
-  async function handleUploadSticker(blob: Blob, stickerId: string) {
-    const path = `${room.id}/stickers/${stickerId}.webp`;
-    if (demoMode || !supabase) {
-      return { path, signedUrl: '' };
-    }
-    const { error } = await supabase.storage
-      .from('mochi-media')
-      .upload(path, blob, { contentType: 'image/webp', upsert: true });
-    if (error) throw error;
+  const handleCreateTask = useCallback(
+    async (payload: TaskInputPayload) => {
+      const nowIso = new Date().toISOString();
+      const remindAt = computeRemindAt(
+        payload.due_at,
+        payload.reminder_offset_minutes,
+        payload.reminder_enabled
+      );
 
-    const { data } = await supabase.storage
-      .from('mochi-media')
-      .createSignedUrl(path, 3600);
+      if (demoMode) {
+        const created: SharedTask = {
+          id: `demo-task-${Date.now()}`,
+          room_id: room.id,
+          created_by: me.user_id,
+          assigned_to: payload.assigned_to,
+          title: payload.title,
+          notes: payload.notes,
+          due_at: payload.due_at,
+          reminder_enabled: payload.reminder_enabled,
+          reminder_offset_minutes: payload.reminder_offset_minutes,
+          remind_at: remindAt,
+          reminder_sent_at: null,
+          completed: false,
+          completed_at: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        setTasks((prev) => [created, ...prev]);
+        showToast('Task added 📋');
+        return;
+      }
 
-    return { path, signedUrl: data?.signedUrl || '' };
-  }
+      if (!supabase) return;
+      const { data, error } = await supabase
+        .from('shared_tasks')
+        .insert({
+          room_id: room.id,
+          created_by: me.user_id,
+          assigned_to: payload.assigned_to,
+          title: payload.title,
+          notes: payload.notes,
+          due_at: payload.due_at,
+          reminder_enabled: payload.reminder_enabled,
+          reminder_offset_minutes: payload.reminder_offset_minutes,
+          remind_at: remindAt,
+          reminder_sent_at: null,
+        })
+        .select('*')
+        .single();
+
+      if (error || !data) {
+        showToast('Could not add task right now');
+        return;
+      }
+
+      const typed = data as SharedTask;
+      setTasks((prev) =>
+        prev.some((t) => t.id === typed.id) ? prev : [typed, ...prev]
+      );
+      showToast('Task added 📋');
+
+      if (payload.notifyPartner) {
+        const detail = `Added task: ${payload.title}`;
+        await Promise.all([
+          supabase.from('pings').insert({
+            room_id: room.id,
+            sender_id: me.user_id,
+            kind: 'task',
+            message: detail.slice(0, 140),
+          }),
+          notifyPartnerPush('task', detail.slice(0, 140)),
+        ]);
+      }
+      void refreshNativeAndroidWidgets();
+      void checkDueTaskReminders();
+    },
+    [
+      checkDueTaskReminders,
+      demoMode,
+      me.user_id,
+      notifyPartnerPush,
+      room.id,
+      showToast,
+      supabase,
+    ]
+  );
+
+  const handleUpdateTask = useCallback(
+    async (id: string, payload: TaskInputPayload) => {
+      const nowIso = new Date().toISOString();
+      const remindAt = computeRemindAt(
+        payload.due_at,
+        payload.reminder_offset_minutes,
+        payload.reminder_enabled
+      );
+
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === id
+            ? {
+                ...t,
+                title: payload.title,
+                notes: payload.notes,
+                due_at: payload.due_at,
+                reminder_enabled: payload.reminder_enabled,
+                reminder_offset_minutes: payload.reminder_offset_minutes,
+                remind_at: remindAt,
+                reminder_sent_at: null,
+                assigned_to: payload.assigned_to,
+                updated_at: nowIso,
+              }
+            : t
+        )
+      );
+
+      if (demoMode) {
+        showToast('Task updated ✓');
+        return;
+      }
+      if (!supabase) return;
+
+      const { error } = await supabase
+        .from('shared_tasks')
+        .update({
+          title: payload.title,
+          notes: payload.notes,
+          due_at: payload.due_at,
+          reminder_enabled: payload.reminder_enabled,
+          reminder_offset_minutes: payload.reminder_offset_minutes,
+          remind_at: remindAt,
+          reminder_sent_at: null,
+          assigned_to: payload.assigned_to,
+          updated_at: nowIso,
+        })
+        .eq('id', id);
+
+      if (error) {
+        showToast('Could not update task right now');
+        return;
+      }
+
+      showToast('Task updated ✓');
+      if (payload.notifyPartner) {
+        const detail = `Updated task: ${payload.title}`;
+        await Promise.all([
+          supabase.from('pings').insert({
+            room_id: room.id,
+            sender_id: me.user_id,
+            kind: 'task',
+            message: detail.slice(0, 140),
+          }),
+          notifyPartnerPush('task', detail.slice(0, 140)),
+        ]);
+      }
+      void refreshNativeAndroidWidgets();
+      void checkDueTaskReminders();
+    },
+    [
+      checkDueTaskReminders,
+      demoMode,
+      me.user_id,
+      notifyPartnerPush,
+      room.id,
+      showToast,
+      supabase,
+    ]
+  );
+
+  const handleToggleTask = useCallback(
+    async (task: SharedTask) => {
+      const nextCompleted = !task.completed;
+      const nowIso = new Date().toISOString();
+
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                completed: nextCompleted,
+                completed_at: nextCompleted ? nowIso : null,
+                updated_at: nowIso,
+              }
+            : t
+        )
+      );
+
+      if (demoMode) {
+        showToast(nextCompleted ? 'Task completed 🎉' : 'Task reopened');
+        return;
+      }
+      if (!supabase) return;
+
+      await supabase
+        .from('shared_tasks')
+        .update({
+          completed: nextCompleted,
+          completed_at: nextCompleted ? nowIso : null,
+          updated_at: nowIso,
+        })
+        .eq('id', task.id);
+
+      showToast(nextCompleted ? 'Task completed 🎉' : 'Task reopened');
+      void refreshNativeAndroidWidgets();
+    },
+    [demoMode, showToast, supabase]
+  );
+
+  const handleDeleteTask = useCallback(
+    async (id: string) => {
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+      if (demoMode || !supabase) {
+        showToast('Task removed');
+        return;
+      }
+      await supabase.from('shared_tasks').delete().eq('id', id);
+      showToast('Task removed');
+      void refreshNativeAndroidWidgets();
+    },
+    [demoMode, showToast, supabase]
+  );
+
+  const handleUploadSticker = useCallback(
+    async (blob: Blob, stickerId: string) => {
+      const path = `${room.id}/stickers/${stickerId}.webp`;
+      if (demoMode || !supabase) {
+        return { path, signedUrl: '' };
+      }
+      const { error } = await supabase.storage
+        .from('mochi-media')
+        .upload(path, blob, { contentType: 'image/webp', upsert: true });
+      if (error) throw error;
+
+      const { data } = await supabase.storage
+        .from('mochi-media')
+        .createSignedUrl(path, 3600);
+
+      return { path, signedUrl: data?.signedUrl || '' };
+    },
+    [demoMode, room.id, supabase]
+  );
 
   const resolveStickerUrl = useCallback(
     async (path: string) => {
@@ -778,194 +1101,160 @@ export function MochiBoard({
     [demoMode, supabase]
   );
 
-  async function handleSaveToFridge(pngBlob: Blob, dataUrl: string) {
-    if (demoMode) {
-      const item: DoodleArchiveItem = {
-        id: `demo-arch-${Date.now()}`,
-        room_id: room.id,
-        image_path: '',
-        signedUrl: dataUrl,
-        caption: '',
-        saved_by: me.user_id,
-        created_at: new Date().toISOString(),
-      };
-      setArchive((prev) => [item, ...prev]);
+  const handleSaveToFridge = useCallback(
+    async (pngBlob: Blob, dataUrl: string) => {
+      if (demoMode) {
+        const item: DoodleArchiveItem = {
+          id: `demo-arch-${Date.now()}`,
+          room_id: room.id,
+          image_path: '',
+          signedUrl: dataUrl,
+          caption: '',
+          saved_by: me.user_id,
+          created_at: new Date().toISOString(),
+        };
+        setArchive((prev) => [item, ...prev]);
+        showToast('Pinned to Fridge Archive 🧲');
+        return;
+      }
+
+      if (!supabase) return;
+      const filename = `${room.id}/archive/${Date.now()}.png`;
+      const { error: uploadError } = await supabase.storage
+        .from('mochi-media')
+        .upload(filename, pngBlob, { contentType: 'image/png', upsert: false });
+      if (uploadError) {
+        showToast('Could not save doodle right now');
+        return;
+      }
+
+      const { data: inserted } = await supabase
+        .from('doodle_archive')
+        .insert({
+          room_id: room.id,
+          image_path: filename,
+          caption: '',
+          saved_by: me.user_id,
+        })
+        .select()
+        .single();
+
+      if (inserted) {
+        const [hydrated] = await hydrateArchiveUrls([inserted as DoodleArchiveItem]);
+        setArchive((prev) => [hydrated, ...prev]);
+      }
+
       showToast('Pinned to Fridge Archive 🧲');
-      return;
-    }
+      void notifyPartnerPush('doodle', 'Pinned a new doodle to your Fridge Archive 🧲');
+    },
+    [demoMode, hydrateArchiveUrls, me.user_id, notifyPartnerPush, room.id, showToast, supabase]
+  );
 
-    if (!supabase) return;
-    const filename = `${room.id}/archive/${Date.now()}.png`;
-    const { error: uploadError } = await supabase.storage
-      .from('mochi-media')
-      .upload(filename, pngBlob, { contentType: 'image/png', upsert: false });
-    if (uploadError) {
-      showToast('Could not save doodle right now');
-      return;
-    }
+  const handleDeleteArchive = useCallback(
+    async (item: DoodleArchiveItem) => {
+      setArchive((prev) => prev.filter((a) => a.id !== item.id));
+      if (demoMode || !supabase) return;
+      await supabase.from('doodle_archive').delete().eq('id', item.id);
+      if (item.image_path) {
+        await supabase.storage.from('mochi-media').remove([item.image_path]);
+      }
+    },
+    [demoMode, supabase]
+  );
 
-    const { data: inserted } = await supabase
-      .from('doodle_archive')
-      .insert({
-        room_id: room.id,
-        image_path: filename,
-        caption: '',
-        saved_by: me.user_id,
-      })
-      .select()
-      .single();
-
-    if (inserted) {
-      const [hydrated] = await hydrateArchiveUrls([inserted as DoodleArchiveItem]);
-      setArchive((prev) => [hydrated, ...prev]);
-    }
-
-    showToast('Pinned to Fridge Archive 🧲');
-    void notifyPartnerPush('doodle', 'Pinned a new doodle to your Fridge Archive 🧲');
-  }
-
-  async function handleDeleteArchive(item: DoodleArchiveItem) {
-    setArchive((prev) => prev.filter((a) => a.id !== item.id));
-    if (demoMode || !supabase) return;
-    await supabase.from('doodle_archive').delete().eq('id', item.id);
-    if (item.image_path) {
-      await supabase.storage.from('mochi-media').remove([item.image_path]);
-    }
-  }
-
-  async function handleSelectPreset(preset: StatusPreset) {
-    const nowIso = new Date().toISOString();
-    setMe((prev) => ({
-      ...prev,
-      status_emoji: preset.emoji,
-      status_label: preset.label,
-      status_updated_at: nowIso,
-    }));
-
-    if (demoMode) {
-      showToast(`Status set: ${preset.emoji} ${preset.label}`);
-      return;
-    }
-
-    if (!supabase) return;
-    await supabase
-      .from('room_members')
-      .update({
+  const handleSelectPreset = useCallback(
+    async (preset: StatusPreset) => {
+      const nowIso = new Date().toISOString();
+      setMe((prev) => ({
+        ...prev,
         status_emoji: preset.emoji,
         status_label: preset.label,
         status_updated_at: nowIso,
-      })
-      .eq('user_id', me.user_id);
+      }));
 
-    void notifyPartnerPush('status', `${preset.emoji} ${preset.label}`);
-  }
+      if (demoMode) {
+        showToast(`Status set: ${preset.emoji} ${preset.label}`);
+        return;
+      }
 
-  async function handleAddPreset(emoji: string, label: string) {
-    if (demoMode) {
-      const next: StatusPreset = {
-        id: `demo-p-${Date.now()}`,
-        room_id: room.id,
-        user_id: me.user_id,
-        emoji,
-        label,
-        sort_order: presets.length,
-      };
-      setPresets((prev) => [...prev, next]);
-      return;
-    }
+      if (!supabase) return;
+      await supabase
+        .from('room_members')
+        .update({
+          status_emoji: preset.emoji,
+          status_label: preset.label,
+          status_updated_at: nowIso,
+        })
+        .eq('user_id', me.user_id);
 
-    if (!supabase) return;
-    const { data } = await supabase
-      .from('status_presets')
-      .insert({
-        room_id: room.id,
-        user_id: me.user_id,
-        emoji,
-        label,
-        sort_order: presets.length,
-      })
-      .select()
-      .single();
-
-    if (data) {
-      setPresets((prev) => [...prev, data as StatusPreset]);
-    }
-  }
-
-  async function handleDeletePreset(id: string) {
-    setPresets((prev) => prev.filter((p) => p.id !== id));
-    if (demoMode || !supabase) return;
-    await supabase.from('status_presets').delete().eq('id', id);
-  }
-
-  async function handleSubmitPrompt(answer: string) {
-    if (!promptState) return;
-    if (demoMode) {
-      const updated: DailyPromptState = {
-        ...promptState,
-        my_answer: answer,
-        my_answered_at: new Date().toISOString(),
-        partner_answered: true,
-        partner_answer: 'Matcha soft serve + cozy walk together 🍵',
-        partner_answered_at: new Date().toISOString(),
-        revealed: true,
-      };
-      setPromptState(updated);
-      setJournal((prev) => [
-        {
-          prompt_date: updated.prompt_date,
-          question: updated.question,
-          category: updated.category,
-          responses: [
-            {
-              user_id: me.user_id,
-              display_name: me.display_name,
-              avatar_emoji: me.avatar_emoji,
-              answer,
-              created_at: updated.my_answered_at!,
-            },
-            {
-              user_id: DEMO_PARTNER_ID,
-              display_name: partner?.display_name || 'Mina',
-              avatar_emoji: partner?.avatar_emoji || '🍓',
-              answer: updated.partner_answer!,
-              created_at: updated.partner_answered_at!,
-            },
-          ],
-        },
-        ...prev.filter((j) => j.prompt_date !== updated.prompt_date),
-      ]);
-      showToast('Both answers revealed ✨');
-      return;
-    }
-
-    if (!supabase) return;
-    const { data, error } = await supabase.rpc('submit_daily_prompt_answer', {
-      p_date: promptState.prompt_date,
-      p_prompt_id: promptState.prompt_id,
-      p_answer: answer,
-    });
-    if (!error && data) {
-      const next = data as DailyPromptState;
-      setPromptState(next);
+      void notifyPartnerPush('status', `${preset.emoji} ${preset.label}`);
       void refreshNativeAndroidWidgets();
-      void notifyPartnerPush(
-        'prompt',
-        next.revealed
-          ? 'Both of today’s answers are unlocked! ✨'
-          : 'Reply to reveal today’s answer ✨'
-      );
-    }
-  }
+    },
+    [demoMode, me.user_id, notifyPartnerPush, showToast, supabase]
+  );
 
-  async function handleOpenArchive() {
+  const handleAddPreset = useCallback(
+    async (emoji: string, label: string) => {
+      if (demoMode) {
+        const next: StatusPreset = {
+          id: `demo-p-${Date.now()}`,
+          room_id: room.id,
+          user_id: me.user_id,
+          emoji,
+          label,
+          sort_order: presetsLengthRef.current,
+        };
+        setPresets((prev) => [...prev, next]);
+        return;
+      }
+
+      if (!supabase) return;
+      const { data } = await supabase
+        .from('status_presets')
+        .insert({
+          room_id: room.id,
+          user_id: me.user_id,
+          emoji,
+          label,
+          sort_order: presetsLengthRef.current,
+        })
+        .select()
+        .single();
+
+      if (data) {
+        setPresets((prev) => [...prev, data as StatusPreset]);
+      }
+    },
+    [demoMode, me.user_id, room.id, supabase]
+  );
+
+  const handleDeletePreset = useCallback(
+    async (id: string) => {
+      setPresets((prev) => prev.filter((p) => p.id !== id));
+      if (demoMode || !supabase) return;
+      await supabase.from('status_presets').delete().eq('id', id);
+    },
+    [demoMode, supabase]
+  );
+
+  const handleOpenArchive = useCallback(async () => {
     setArchiveOpen(true);
     if (demoMode || !supabase) return;
     const { data } = await supabase.rpc('get_revealed_prompt_history', { p_limit: 30 });
     if (Array.isArray(data)) {
       setJournal(data as PromptJournalEntry[]);
     }
-  }
+  }, [demoMode, supabase]);
+
+  const handleOpenCustomize = useCallback(() => {
+    setCustomizeInitialTab('widgets');
+    setCustomizeOpen(true);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+    void refreshPushStatus();
+  }, [refreshPushStatus]);
 
   async function handleTogglePush() {
     if (demoMode || typeof window === 'undefined') return;
@@ -1133,15 +1422,24 @@ export function MochiBoard({
             pingAnimating={pingAnimating}
             onSendPing={handleSendPing}
             onOpenArchive={handleOpenArchive}
-            onOpenCustomize={() => { setCustomizeInitialTab('widgets'); setCustomizeOpen(true); }}
-            onOpenSettings={() => {
-              setSettingsOpen(true);
-              void refreshPushStatus();
-            }}
+            onOpenCustomize={handleOpenCustomize}
+            onOpenSettings={handleOpenSettings}
             archiveCount={archive.length}
             size={config.size}
             surface={config.surface}
             showTimestamp={config.options?.showTimestamp !== false}
+          />
+        );
+      case 'mini_note':
+        return (
+          <MiniNoteWidget
+            key="mini_note"
+            note={sharedWidgets.miniNote || null}
+            size={config.size}
+            surface={config.surface}
+            handwritingFont={config.options?.handwritingFont !== false}
+            autoFocusEdit={initialAction === 'note'}
+            onSaveNote={handleSaveMiniNote}
           />
         );
       case 'canvas':
@@ -1156,24 +1454,12 @@ export function MochiBoard({
             surface={config.surface}
             showDotGrid={config.options?.showDotGrid !== false}
             forceDrawMode={initialAction === 'draw'}
-            onModeChange={(m) => setDrawModeActive(m === 'draw')}
+            onModeChange={handleCanvasModeChange}
             onCommitState={handleCommitCanvas}
             onBroadcastStroke={handleBroadcastStroke}
             onUploadSticker={handleUploadSticker}
             onSaveToFridge={handleSaveToFridge}
             resolveStickerUrl={resolveStickerUrl}
-          />
-        );
-      case 'mini_note':
-        return (
-          <MiniNoteWidget
-            key="mini_note"
-            note={sharedWidgets.miniNote || null}
-            size={config.size}
-            surface={config.surface}
-            handwritingFont={config.options?.handwritingFont !== false}
-            autoFocusEdit={initialAction === 'note'}
-            onSaveNote={handleSaveMiniNote}
           />
         );
       case 'status_pills':
@@ -1192,18 +1478,23 @@ export function MochiBoard({
             wrapLayout={config.options?.wrapLayout === true}
           />
         );
-      case 'daily_prompt':
+      case 'task_tracker':
         return (
-          <DailyPromptCard
-            key="daily_prompt"
-            promptState={promptState}
-            me={me}
-            partner={partner}
-            onSubmitAnswer={handleSubmitPrompt}
+          <TaskTrackerWidget
+            key="task_tracker"
+            tasks={tasks}
+            roomName={room.name}
+            meName={me.display_name}
+            partnerName={partner?.display_name || null}
+            demoMode={demoMode}
             size={config.size}
             surface={config.surface}
-            showCategoryBadge={config.options?.showCategoryBadge !== false}
-            autoFocusInput={initialAction === 'prompt'}
+            showCompletedCount={config.options?.showCompletedCount !== false}
+            autoOpenAdd={initialAction === 'tasks'}
+            onCreateTask={handleCreateTask}
+            onUpdateTask={handleUpdateTask}
+            onToggleTask={handleToggleTask}
+            onDeleteTask={handleDeleteTask}
           />
         );
     }
@@ -1280,7 +1571,7 @@ export function MochiBoard({
             </button>
             <button
               type="button"
-              onClick={() => { setCustomizeInitialTab('widgets'); setCustomizeOpen(true); }}
+              onClick={handleOpenCustomize}
               aria-label="Customize Widgets"
               className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
             >
@@ -1288,10 +1579,7 @@ export function MochiBoard({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setSettingsOpen(true);
-                void refreshPushStatus();
-              }}
+              onClick={handleOpenSettings}
               aria-label="Open Settings"
               className="w-9 h-9 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] flex items-center justify-center"
             >
@@ -1377,7 +1665,7 @@ export function MochiBoard({
           notificationPrefs={notificationPrefs}
           densityPreference={widgetPrefs.density}
           onChangeDensity={handleChangeDensity}
-          onOpenCustomize={() => { setCustomizeInitialTab('widgets'); setCustomizeOpen(true); }}
+          onOpenCustomize={handleOpenCustomize}
           onTogglePush={handleTogglePush}
           onSendTestPush={handleSendTestPush}
           onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
