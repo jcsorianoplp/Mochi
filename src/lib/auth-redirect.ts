@@ -8,6 +8,21 @@ export function sanitizeNextPath(rawNext: string | null | undefined, fallback = 
   return trimmed;
 }
 
+export function normalizeOtpCode(raw: string): string {
+  return raw.replace(/\D/g, '').slice(0, 8);
+}
+
+export function validateOtpCode(raw: string): string | null {
+  const digits = normalizeOtpCode(raw);
+  if (digits.length < 6) {
+    return 'Enter the 6-digit recovery code from your email.';
+  }
+  if (digits.length > 8) {
+    return 'Recovery code must be 6 to 8 digits.';
+  }
+  return null;
+}
+
 export function validateNewPassword(
   password: string,
   confirmPassword: string

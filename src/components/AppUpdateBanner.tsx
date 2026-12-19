@@ -77,12 +77,19 @@ export function AppUpdateBanner({
         <div className="space-y-1">
           <div className="w-full h-2 rounded-full bg-[#F3ECE2] overflow-hidden">
             <div
-              className="h-full bg-[#E46E7D] transition-all duration-150"
-              style={{ width: `${Math.max(6, Math.min(100, progressPercent))}%` }}
+              className={`h-full bg-[#E46E7D] transition-all duration-150 ${
+                progressPercent > 0 ? '' : 'animate-pulse w-1/2'
+              }`}
+              style={
+                progressPercent > 0
+                  ? { width: `${Math.max(6, Math.min(100, progressPercent))}%` }
+                  : undefined
+              }
             />
           </div>
           <p className="text-[10px] font-semibold text-[#7C726A]">
-            Downloading Mochi APK... {progressPercent > 0 ? `${progressPercent}%` : ''}
+            Downloading Mochi APK...{' '}
+            {progressPercent > 0 ? `${progressPercent}%` : 'downloading...'}
           </p>
         </div>
       )}
@@ -124,6 +131,12 @@ export function AppUpdateBanner({
             </button>
           )}
         </div>
+      )}
+
+      {!downloading && (
+        <p className="text-[10px] text-[#7C726A] leading-snug">
+          If Android says &quot;App not installed&quot;, uninstall the older test APK once and install the new release.
+        </p>
       )}
     </div>
   );

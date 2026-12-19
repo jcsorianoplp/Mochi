@@ -211,6 +211,22 @@ export function MochiBoard({
     setTheme(widgetPrefs.theme);
   }, [setDensityPreference, setTheme, widgetPrefs.density, widgetPrefs.theme]);
 
+  // One-time migration: persist upgraded v2 widget layout (Shared Note at top + Tasks tab)
+  // so accounts saved under v1 don't stay stuck on the old buried-note layout.
+  const migratedPrefsRef = useRef(false);
+  useEffect(() => {
+    if (demoMode || !supabase || migratedPrefsRef.current) return;
+    const rawVersion = initialMe?.widget_preferences?.version;
+    if (rawVersion === 2) return;
+    migratedPrefsRef.current = true;
+    const normalized = normalizeWidgetPreferences(initialMe?.widget_preferences);
+    saveCachedWidgetPreferences(prefsScopeKey, normalized);
+    void supabase
+      .from('room_members')
+      .update({ widget_preferences: normalized })
+      .eq('user_id', me.user_id);
+  }, [demoMode, initialMe?.widget_preferences, me.user_id, prefsScopeKey, supabase]);
+
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setTimeout(() => {
@@ -1395,6 +1411,20 @@ export function MochiBoard({
       .eq('user_id', me.user_id);
   }
 
+  async function handleChangePassword(
+    newPassword: string
+  ): Promise<{ ok: boolean; message: string }> {
+    if (demoMode || !supabase) {
+      return { ok: false, message: 'Sign in to change your password.' };
+    }
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    showToast('Password updated ✓');
+    return { ok: true, message: 'Password updated! Use it next time you sign in.' };
+  }
+
   async function handleSignOut() {
     if (demoMode) {
       router.push('/login');
@@ -1765,6 +1795,7 @@ export function MochiBoard({
           onUpdateProfile={handleUpdateProfile}
           installedAppVersion={installedAppVersion}
           onCheckForUpdates={handleCheckForUpdates}
+          onChangePassword={handleChangePassword}
           onSignOut={handleSignOut}
         />
       )}

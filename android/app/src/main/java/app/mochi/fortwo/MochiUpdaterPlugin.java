@@ -144,6 +144,7 @@ public class MochiUpdaterPlugin extends Plugin {
 
                 long downloadedBytes = 0;
                 int lastReportedPercent = -1;
+                long lastReportedBytes = 0;
                 byte[] buffer = new byte[16384];
 
                 try (InputStream in = conn.getInputStream();
@@ -163,6 +164,13 @@ public class MochiUpdaterPlugin extends Plugin {
                                 progress.put("totalBytes", totalBytes);
                                 notifyListeners("updateDownloadProgress", progress);
                             }
+                        } else if (downloadedBytes - lastReportedBytes >= 131072) {
+                            lastReportedBytes = downloadedBytes;
+                            JSObject progress = new JSObject();
+                            progress.put("percent", -1);
+                            progress.put("downloadedBytes", downloadedBytes);
+                            progress.put("totalBytes", -1);
+                            notifyListeners("updateDownloadProgress", progress);
                         }
                     }
                     out.flush();

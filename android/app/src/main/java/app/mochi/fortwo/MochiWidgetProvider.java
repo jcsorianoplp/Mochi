@@ -186,7 +186,8 @@ public class MochiWidgetProvider extends AppWidgetProvider {
                 + "/api/widget/card?token=" + URLEncoder.encode(token, "UTF-8")
                 + "&size=" + URLEncoder.encode(size, "UTF-8")
                 + "&theme=" + URLEncoder.encode(theme, "UTF-8")
-                + "&show=" + URLEncoder.encode(show, "UTF-8");
+                + "&show=" + URLEncoder.encode(show, "UTF-8")
+                + "&_t=" + System.currentTimeMillis();
 
             URL url = new URL(queryUrl);
             conn = (HttpURLConnection) url.openConnection();
@@ -194,6 +195,8 @@ public class MochiWidgetProvider extends AppWidgetProvider {
             conn.setReadTimeout(10000);
             conn.setRequestMethod("GET");
             conn.setUseCaches(false);
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setRequestProperty("Pragma", "no-cache");
 
             if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
                 return null;

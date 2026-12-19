@@ -7,8 +7,9 @@ import {
   BellOff,
   Check,
   Copy,
-  LayoutGrid,
   Download,
+  KeyRound,
+  LayoutGrid,
   LogOut,
   RefreshCw,
   Send,
@@ -16,6 +17,7 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { AdaptiveSheet } from '@/components/AdaptiveSheet';
+import { validateNewPassword } from '@/lib/auth-redirect';
 import type { PushCapabilityState } from '@/lib/notifications';
 import type {
   DensityPreference,
@@ -57,6 +59,7 @@ interface SettingsSheetProps {
   onUpdateProfile: (displayName: string, avatarEmoji: string) => Promise<void>;
   installedAppVersion?: { versionCode: number; versionName: string } | null;
   onCheckForUpdates?: () => Promise<{ status: 'up-to-date' | 'update-found' | 'reloading' | 'error'; message: string }>;
+  onChangePassword?: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
   onSignOut: () => Promise<void>;
 }
 
@@ -101,6 +104,7 @@ export function SettingsSheet({
   onUpdateProfile,
   installedAppVersion = null,
   onCheckForUpdates,
+  onChangePassword,
   onSignOut,
 }: SettingsSheetProps) {
   const [name, setName] = useState(me.display_name);
@@ -111,6 +115,14 @@ export function SettingsSheet({
   const [testOutcome, setTestOutcome] = useState<TestPushOutcome | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateCheckMsg, setUpdateCheckMsg] = useState<string | null>(null);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setName(me.display_name);
@@ -170,6 +182,28 @@ export function SettingsSheet({
       ...notificationPrefs,
       [key]: !notificationPrefs[key],
     });
+  }
+
+  async function handleSavePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onChangePassword) return;
+    setPasswordFeedback(null);
+    const validationErr = validateNewPassword(newPassword, confirmPassword);
+    if (validationErr) {
+      setPasswordFeedback({ ok: false, message: validationErr });
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const result = await onChangePassword(newPassword);
+      setPasswordFeedback(result);
+      if (result.ok) {
+        setNewPassword('');
+        setConfirmPassword('');
+      }
+    } finally {
+      setSavingPassword(false);
+    }
   }
 
   return (
@@ -466,6 +500,73 @@ export function SettingsSheet({
             {saving ? 'Saving...' : 'Save Profile'}
           </button>
         </form>
+
+        {!demoMode && onChangePassword && (
+          <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#2D2926] flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-[#E46E7D]" />
+                  Change Password
+                </p>
+                <p className="text-[11px] text-[#7C726A]">
+                  Update your login password right here—no email code needed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPasswordOpen((prev) => !prev);
+                  setPasswordFeedback(null);
+                }}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] shrink-0"
+              >
+                {passwordOpen ? 'Hide' : 'Update'}
+              </button>
+            </div>
+
+            {passwordOpen && (
+              <form onSubmit={handleSavePassword} className="space-y-2 pt-1">
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="New password (6+ characters)"
+                  className="w-full min-h-[42px] px-3 py-2 text-xs rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Confirm new password"
+                  className="w-full min-h-[42px] px-3 py-2 text-xs rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] focus:outline-none focus:border-[#F4A5AE]"
+                />
+                {passwordFeedback && (
+                  <p
+                    className={`text-[11px] rounded-xl px-2.5 py-1.5 ${
+                      passwordFeedback.ok
+                        ? 'bg-[#F0FAF5] text-[#2F6F54] border border-[#CBEAD9]'
+                        : 'bg-[#FFF0F2] text-[#B84A5B] border border-[#F8CFD5]'
+                    }`}
+                  >
+                    {passwordFeedback.message}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="w-full min-h-[40px] py-2 rounded-xl bg-[#2D2926] text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingPassword ? 'Saving...' : 'Save New Password'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
