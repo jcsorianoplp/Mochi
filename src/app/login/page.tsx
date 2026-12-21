@@ -17,6 +17,7 @@ import {
 import { createClient } from '@/lib/supabase/client';
 import {
   normalizeOtpCode,
+  sanitizeNextPath,
   validateNewPassword,
   validateOtpCode,
 } from '@/lib/auth-redirect';
@@ -25,6 +26,7 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialMode = searchParams.get('mode') === 'reset' ? 'reset' : 'signin';
+  const nextPath = sanitizeNextPath(searchParams.get('next'), '/');
 
   const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
   const [resetStep, setResetStep] = useState<'request' | 'verify'>('request');
@@ -122,7 +124,7 @@ function LoginForm() {
 
         setResetDone(true);
         setTimeout(() => {
-          router.push('/');
+          router.push(nextPath);
           router.refresh();
         }, 1000);
       } catch (err) {
@@ -148,7 +150,7 @@ function LoginForm() {
           password,
         });
         if (signInError) throw signInError;
-        router.push('/');
+        router.push(nextPath);
         router.refresh();
       } else {
         const { data, error: signUpError } = await supabase.auth.signUp({

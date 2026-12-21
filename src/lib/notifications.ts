@@ -2,6 +2,8 @@ import type { NotificationPrefs } from '@/types/mochi';
 
 export type PushCapabilityState =
   | 'ready'
+  | 'native-android'
+  | 'native-android-legacy'
   | 'ios-needs-homescreen'
   | 'denied'
   | 'unsupported'
@@ -43,7 +45,14 @@ export function detectPushCapability(input: {
   hasNotification: boolean;
   permission: NotificationPermission | 'unsupported';
   hasVapidKey: boolean;
+  isNativeAndroid?: boolean;
+  hasNativeAndroidNotifications?: boolean;
 }): PushCapabilityState {
+  if (input.isNativeAndroid) {
+    return input.hasNativeAndroidNotifications
+      ? 'native-android'
+      : 'native-android-legacy';
+  }
   if (!input.hasVapidKey) return 'missing-vapid';
   if (input.isIos && !input.isStandalone) return 'ios-needs-homescreen';
   if (!input.hasServiceWorker || !input.hasPushManager || !input.hasNotification) {

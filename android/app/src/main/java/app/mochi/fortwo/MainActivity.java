@@ -13,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(MochiWidgetBridgePlugin.class);
         registerPlugin(MochiUpdaterPlugin.class);
+        registerPlugin(MochiNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
         handleMochiActionIntent(getIntent());
     }

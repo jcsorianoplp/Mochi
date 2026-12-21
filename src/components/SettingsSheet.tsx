@@ -8,6 +8,7 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   KeyRound,
   LayoutGrid,
   LogOut,
@@ -47,6 +48,7 @@ interface SettingsSheetProps {
   me: RoomMember;
   demoMode?: boolean;
   pushEnabled: boolean;
+  nativeNotifEnabled?: boolean;
   pushBusy: boolean;
   pushCapability: PushCapabilityState;
   pushStatus: PushStatusInfo | null;
@@ -56,6 +58,8 @@ interface SettingsSheetProps {
   onOpenCustomize: () => void;
   onTogglePush: () => Promise<void>;
   onSendTestPush: () => Promise<TestPushOutcome>;
+  onOpenChromePushSetup?: () => Promise<void>;
+  onOpenAndroidNotifSettings?: () => Promise<void>;
   onUpdateNotificationPrefs: (next: NotificationPrefs) => Promise<void>;
   onUpdateProfile: (displayName: string, avatarEmoji: string) => Promise<void>;
   installedAppVersion?: { versionCode: number; versionName: string } | null;
@@ -94,6 +98,7 @@ export function SettingsSheet({
   me,
   demoMode = false,
   pushEnabled,
+  nativeNotifEnabled = false,
   pushBusy,
   pushCapability,
   pushStatus,
@@ -103,6 +108,8 @@ export function SettingsSheet({
   onOpenCustomize,
   onTogglePush,
   onSendTestPush,
+  onOpenChromePushSetup,
+  onOpenAndroidNotifSettings,
   onUpdateNotificationPrefs,
   onUpdateProfile,
   installedAppVersion = null,
@@ -272,23 +279,86 @@ export function SettingsSheet({
               disabled={
                 demoMode ||
                 pushBusy ||
-                (!pushEnabled && pushCapability !== 'ready')
+                (pushCapability === 'native-android'
+                  ? false
+                  : !pushEnabled && pushCapability !== 'ready')
               }
               onClick={onTogglePush}
               className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 transition disabled:opacity-50 ${
-                pushEnabled
+                pushEnabled || (pushCapability === 'native-android' && nativeNotifEnabled)
                   ? 'bg-[#F0FAF5] text-[#2F6F54] border border-[#A7D7C5]'
                   : 'bg-[#2D2926] text-white'
               }`}
             >
-              {pushEnabled ? (
+              {pushEnabled || (pushCapability === 'native-android' && nativeNotifEnabled) ? (
                 <Bell className="w-3.5 h-3.5" />
               ) : (
                 <BellOff className="w-3.5 h-3.5" />
               )}
-              {pushBusy ? '...' : pushEnabled ? 'Enabled' : 'Enable'}
+              {pushBusy
+                ? '...'
+                : pushEnabled || (pushCapability === 'native-android' && nativeNotifEnabled)
+                ? 'Enabled'
+                : 'Enable'}
             </button>
           </div>
+
+          {/* Native Android APK: 24/7 Chrome lock-screen push pairing */}
+          {!demoMode &&
+            (pushCapability === 'native-android' ||
+              pushCapability === 'native-android-legacy') && (
+              <div className="rounded-xl bg-[#FAF7F2] border border-[#EAE2D6] p-3 space-y-2 text-[11px] text-[#2D2926]">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-bold">24/7 Lock-Screen Push (Closed App)</p>
+                  {(pushStatus?.myDeviceCount ?? 0) > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-[#F0FAF5] border border-[#A7D7C5] text-[#2F6F54] text-[10px] font-bold">
+                      Active ✓
+                    </span>
+                  )}
+                </div>
+                <p className="text-[#7C726A] leading-snug">
+                  {pushCapability === 'native-android-legacy'
+                    ? 'This APK uses Android WebView, which does not include browser Web Push. Link Chrome once below for instant lock-screen alerts—even when Mochi is completely closed! Updating to the newest signed APK also adds native APK notifications.'
+                    : (pushStatus?.myDeviceCount ?? 0) > 0
+                    ? 'Chrome push is linked to your account so pings, notes, tasks, and gifts wake your lock screen even when Mochi is closed.'
+                    : 'Link Chrome once for instant lock-screen alerts even when Mochi is completely closed (no Firebase needed).'}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {onOpenChromePushSetup && (
+                    <button
+                      type="button"
+                      onClick={() => void onOpenChromePushSetup()}
+                      className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-[#F4A5AE]" />
+                      {(pushStatus?.myDeviceCount ?? 0) > 0
+                        ? 'Manage Push in Chrome'
+                        : 'Link 24/7 Push (Opens Chrome)'}
+                    </button>
+                  )}
+                  {pushCapability === 'native-android' && onOpenAndroidNotifSettings && (
+                    <button
+                      type="button"
+                      onClick={() => void onOpenAndroidNotifSettings()}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-[11px] font-semibold text-[#2D2926]"
+                    >
+                      App Settings
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+          {/* Fallback explanation for unsupported webviews / browsers */}
+          {!demoMode && pushCapability === 'unsupported' && (
+            <div className="rounded-xl bg-[#FFF8D6] border border-[#F2DC96] p-2.5 text-[11px] text-[#6E5312] leading-snug flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Web Push isn&apos;t available in this browser view. Open Mochi in{' '}
+                <strong>Chrome on Android</strong> (or Safari → <strong>Add to Home Screen</strong> on iPhone) to turn on real lock-screen alerts.
+              </span>
+            </div>
+          )}
 
           {/* Platform-specific guidance */}
           {!demoMode && pushCapability === 'ios-needs-homescreen' && (
@@ -355,7 +425,10 @@ export function SettingsSheet({
           )}
 
           {/* Real test push with honest delivery readout */}
-          {pushEnabled && !demoMode && (
+          {(pushEnabled ||
+            nativeNotifEnabled ||
+            (pushStatus?.myDeviceCount ?? 0) > 0) &&
+            !demoMode && (
             <div className="space-y-1.5">
               <button
                 type="button"

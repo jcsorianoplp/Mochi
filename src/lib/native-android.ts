@@ -24,12 +24,34 @@ interface MochiWidgetBridgePlugin {
   refreshWidgets(): Promise<{ refreshed: boolean }>;
 }
 
+interface MochiNotificationsPlugin {
+  getPermissionStatus(): Promise<{
+    granted: boolean;
+    notificationsEnabled: boolean;
+    sdkInt?: number;
+  }>;
+  requestPermission(): Promise<{
+    granted: boolean;
+    notificationsEnabled: boolean;
+    sdkInt?: number;
+  }>;
+  openNotificationSettings(): Promise<{ opened: boolean }>;
+  showNotification(options: {
+    title: string;
+    body: string;
+    action?: string;
+    tag?: string;
+  }): Promise<{ shown: boolean; reason?: string }>;
+  openInExternalBrowser(options: { url: string }): Promise<{ opened: boolean }>;
+}
+
 interface CapacitorWindow {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
     Plugins?: {
       MochiWidgetBridge?: MochiWidgetBridgePlugin;
+      MochiNotifications?: MochiNotificationsPlugin;
     };
   };
 }
@@ -38,6 +60,12 @@ function getBridge(): MochiWidgetBridgePlugin | null {
   if (typeof window === 'undefined') return null;
   const cap = (window as unknown as CapacitorWindow).Capacitor;
   return cap?.Plugins?.MochiWidgetBridge || null;
+}
+
+function getNotificationsPlugin(): MochiNotificationsPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as CapacitorWindow).Capacitor;
+  return cap?.Plugins?.MochiNotifications || null;
 }
 
 export function isMochiNativeAndroidApp(): boolean {
@@ -108,4 +136,92 @@ export async function refreshNativeAndroidWidgets(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function hasNativeAndroidNotifications(): boolean {
+  return Boolean(getNotificationsPlugin());
+}
+
+export async function getNativeAndroidNotificationStatus(): Promise<{
+  available: boolean;
+  granted: boolean;
+  notificationsEnabled: boolean;
+}> {
+  const plugin = getNotificationsPlugin();
+  if (!plugin) {
+    return { available: false, granted: false, notificationsEnabled: false };
+  }
+  try {
+    const res = await plugin.getPermissionStatus();
+    return {
+      available: true,
+      granted: Boolean(res?.granted),
+      notificationsEnabled: Boolean(res?.notificationsEnabled),
+    };
+  } catch {
+    return { available: true, granted: false, notificationsEnabled: false };
+  }
+}
+
+export async function requestNativeAndroidNotificationPermission(): Promise<{
+  granted: boolean;
+  notificationsEnabled: boolean;
+}> {
+  const plugin = getNotificationsPlugin();
+  if (!plugin) {
+    return { granted: false, notificationsEnabled: false };
+  }
+  try {
+    const res = await plugin.requestPermission();
+    return {
+      granted: Boolean(res?.granted),
+      notificationsEnabled: Boolean(res?.notificationsEnabled),
+    };
+  } catch {
+    return { granted: false, notificationsEnabled: false };
+  }
+}
+
+export async function showNativeAndroidNotification(options: {
+  title: string;
+  body: string;
+  action?: string;
+  tag?: string;
+}): Promise<boolean> {
+  const plugin = getNotificationsPlugin();
+  if (!plugin) return false;
+  try {
+    const res = await plugin.showNotification(options);
+    return Boolean(res?.shown);
+  } catch {
+    return false;
+  }
+}
+
+export async function openAndroidNotificationSettings(): Promise<boolean> {
+  const plugin = getNotificationsPlugin();
+  if (!plugin) return false;
+  try {
+    const res = await plugin.openNotificationSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function openUrlInExternalBrowser(url: string): Promise<boolean> {
+  const plugin = getNotificationsPlugin();
+  if (plugin) {
+    try {
+      const res = await plugin.openInExternalBrowser({ url });
+      return Boolean(res?.opened);
+    } catch {
+      // Fall through to window.open
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+  return false;
 }

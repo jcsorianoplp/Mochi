@@ -9,7 +9,9 @@ interface PushPermissionBannerProps {
   pushEnabled: boolean;
   pushBusy: boolean;
   capability: PushCapabilityState;
+  hasSubscribedDevice?: boolean;
   onEnablePush: () => Promise<void>;
+  onOpenChromePushSetup?: () => Promise<void>;
 }
 
 export function PushPermissionBanner({
@@ -17,16 +19,21 @@ export function PushPermissionBanner({
   pushEnabled,
   pushBusy,
   capability,
+  hasSubscribedDevice = false,
   onEnablePush,
+  onOpenChromePushSetup,
 }: PushPermissionBannerProps) {
   const [dismissed, setDismissed] = useState(() => {
     if (typeof window === 'undefined') return false;
     return sessionStorage.getItem('mochi_push_banner_dismissed') === '1';
   });
 
+  const isAlreadyActive =
+    pushEnabled || (capability === 'native-android-legacy' && hasSubscribedDevice);
+
   if (
     demoMode ||
-    pushEnabled ||
+    isAlreadyActive ||
     dismissed ||
     capability === 'unsupported' ||
     capability === 'missing-vapid' ||
@@ -55,6 +62,10 @@ export function PushPermissionBanner({
             <Share className="w-3 h-3 inline mx-0.5" /> →{' '}
             <strong>Add to Home Screen</strong>, then open Mochi from its icon.
           </p>
+        ) : capability === 'native-android-legacy' ? (
+          <p className="text-[11px] text-[#2D2926] leading-tight">
+            Link <strong>24/7 lock-screen push</strong> in Chrome so Mochi buzzes even when closed.
+          </p>
         ) : (
           <p className="text-[11px] text-[#2D2926] leading-tight">
             Turn on <strong>real phone alerts</strong> so pings &amp; doodles buzz your lock screen.
@@ -63,7 +74,7 @@ export function PushPermissionBanner({
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        {capability === 'ready' && (
+        {(capability === 'ready' || capability === 'native-android') && (
           <button
             type="button"
             disabled={pushBusy}
@@ -71,6 +82,15 @@ export function PushPermissionBanner({
             className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-[11px] font-semibold active:scale-95 transition disabled:opacity-50"
           >
             {pushBusy ? '...' : 'Turn On'}
+          </button>
+        )}
+        {capability === 'native-android-legacy' && onOpenChromePushSetup && (
+          <button
+            type="button"
+            onClick={() => void onOpenChromePushSetup()}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-[11px] font-semibold active:scale-95 transition"
+          >
+            Set Up
           </button>
         )}
         <button

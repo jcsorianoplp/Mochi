@@ -18,9 +18,10 @@ const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'tasks', 'widge
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; action?: string }>;
+  searchParams: Promise<{ demo?: string; action?: string; enable_push?: string }>;
 }) {
   const params = await searchParams;
+  const initialEnablePush = params.enable_push === '1';
 
   const initialAction = VALID_ACTIONS.includes(params.action as ShortcutAction)
     ? (params.action as ShortcutAction)
@@ -36,7 +37,11 @@ export default async function HomePage({
   } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect('/login');
+    redirect(
+      initialEnablePush
+        ? `/login?next=${encodeURIComponent('/?enable_push=1')}`
+        : '/login'
+    );
   }
 
   const { data: myMember } = await supabase
@@ -109,6 +114,7 @@ export default async function HomePage({
   return (
     <MochiBoard
       initialAction={initialAction}
+      initialEnablePush={initialEnablePush}
       initialRoom={typedRoom}
       initialMe={me}
       initialPartner={partner}

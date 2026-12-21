@@ -44,6 +44,34 @@ describe('notifications capability and prefs helpers', () => {
         hasVapidKey: true,
       })
     ).toBe('denied');
+
+    expect(
+      detectPushCapability({
+        isIos: false,
+        isStandalone: false,
+        hasServiceWorker: false,
+        hasPushManager: false,
+        hasNotification: false,
+        permission: 'unsupported',
+        hasVapidKey: true,
+        isNativeAndroid: true,
+        hasNativeAndroidNotifications: true,
+      })
+    ).toBe('native-android');
+
+    expect(
+      detectPushCapability({
+        isIos: false,
+        isStandalone: false,
+        hasServiceWorker: false,
+        hasPushManager: false,
+        hasNotification: false,
+        permission: 'unsupported',
+        hasVapidKey: true,
+        isNativeAndroid: true,
+        hasNativeAndroidNotifications: false,
+      })
+    ).toBe('native-android-legacy');
   });
 
   it('normalizes notification preferences including task alerts and throttles doodle pushes', () => {

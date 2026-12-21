@@ -25,7 +25,14 @@ import {
 import { useAdaptiveViewport } from '@/components/AdaptiveViewportProvider';
 import {
   clearNativeAndroidWidget,
+  getNativeAndroidNotificationStatus,
+  hasNativeAndroidNotifications,
+  isMochiNativeAndroidApp,
+  openAndroidNotificationSettings,
+  openUrlInExternalBrowser,
   refreshNativeAndroidWidgets,
+  requestNativeAndroidNotificationPermission,
+  showNativeAndroidNotification,
 } from '@/lib/native-android';
 import { PresenceHeader } from '@/components/PresenceHeader';
 import { LiveCanvas } from '@/components/LiveCanvas';
@@ -52,7 +59,7 @@ import {
   type LatestAppRelease,
 } from '@/lib/app-updater';
 import type { PushStatusInfo, TestPushOutcome } from '@/components/SettingsSheet';
-import { Gift, Heart } from 'lucide-react';
+import { Bell, CheckCircle2, Gift, Heart } from 'lucide-react';
 import {
   getUnopenedUnlockedLetters,
   getWaitingPartnerLetters,
@@ -108,6 +115,7 @@ export type ShortcutAction = 'ping' | 'draw' | 'note' | 'tasks' | 'widgets' | 'l
 interface MochiBoardProps {
   demoMode?: boolean;
   initialAction?: ShortcutAction;
+  initialEnablePush?: boolean;
   initialRoom?: Room;
   initialMe?: RoomMember;
   initialPartner?: RoomMember | null;
@@ -121,6 +129,7 @@ interface MochiBoardProps {
 export function MochiBoard({
   demoMode = false,
   initialAction,
+  initialEnablePush = false,
   initialRoom,
   initialMe,
   initialPartner = null,
@@ -187,6 +196,7 @@ export function MochiBoard({
   const [drawModeActive, setDrawModeActive] = useState(initialAction === 'draw');
 
   const [pushEnabled, setPushEnabled] = useState(false);
+  const [nativeNotifEnabled, setNativeNotifEnabled] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushStatusInfo | null>(null);
   const [installedAppVersion, setInstalledAppVersion] =
@@ -337,8 +347,32 @@ export function MochiBoard({
       hasNotification: 'Notification' in window,
       permission: pushPermission,
       hasVapidKey: Boolean(process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY),
+      isNativeAndroid: isMochiNativeAndroidApp(),
+      hasNativeAndroidNotifications: hasNativeAndroidNotifications(),
     });
   }, [metrics.displayMode, metrics.platform, pushPermission]);
+
+  const nativeNotifEnabledRef = useRef(false);
+  nativeNotifEnabledRef.current = nativeNotifEnabled;
+  const notificationPrefsRef = useRef(notificationPrefs);
+  notificationPrefsRef.current = notificationPrefs;
+
+  // Hydrate native Android notification status when running in the APK shell
+  useEffect(() => {
+    if (demoMode || typeof window === 'undefined' || !hasNativeAndroidNotifications()) {
+      return;
+    }
+    let active = true;
+    const savedOptIn =
+      window.localStorage.getItem('mochi:native-notif-enabled') !== '0';
+    getNativeAndroidNotificationStatus().then((st) => {
+      if (!active) return;
+      setNativeNotifEnabled(Boolean(st.granted && savedOptIn));
+    });
+    return () => {
+      active = false;
+    };
+  }, [demoMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -676,27 +710,70 @@ export function MochiBoard({
           const ping = payload.new as PingEvent | undefined;
           if (!ping || ping.sender_id === me.user_id) return;
           const pName = partnerNameRef.current;
+          const allowNative =
+            nativeNotifEnabledRef.current &&
+            hasNativeAndroidNotifications() &&
+            notificationPrefsRef.current[ping.kind] !== false;
+
           if (ping.kind === 'nudge') {
             triggerHaptic([80, 50, 80, 50, 180]);
             setPingAnimating(true);
             setTimeout(() => setPingAnimating(false), 900);
             showToast(`${pName} is thinking of you 💗`);
+            if (allowNative) {
+              void showNativeAndroidNotification({
+                title: `${pName} is thinking of you`,
+                body: 'Sent you a gentle squeeze on Mochi 🍡',
+                tag: 'mochi-nudge',
+              });
+            }
           } else if (ping.kind === 'status' && ping.message) {
             showToast(`${pName}: ${ping.message}`);
+            if (allowNative) {
+              void showNativeAndroidNotification({
+                title: `${pName} updated their status`,
+                body: ping.message,
+                tag: 'mochi-status',
+              });
+            }
           } else if (ping.kind === 'doodle') {
             showToast(`${pName} updated the sticky note 🎨`);
+            if (allowNative) {
+              void showNativeAndroidNotification({
+                title: `New doodle from ${pName}`,
+                body: 'Updated your shared sticky note 🎨',
+                action: 'draw',
+                tag: 'mochi-doodle',
+              });
+            }
           } else if (ping.kind === 'note') {
             showToast(
               ping.message
                 ? `📌 ${pName}: ${ping.message}`
                 : `${pName} updated the shared note 📌`
             );
+            if (allowNative) {
+              void showNativeAndroidNotification({
+                title: `📌 Note from ${pName}`,
+                body: ping.message || 'Left a new Shared Note on Mochi 📌',
+                action: 'note',
+                tag: 'mochi-note',
+              });
+            }
           } else if (ping.kind === 'task') {
             showToast(
               ping.message
                 ? `📋 ${pName}: ${ping.message}`
                 : `${pName} updated your shared tasks 📋`
             );
+            if (allowNative) {
+              void showNativeAndroidNotification({
+                title: `📋 Task update from ${pName}`,
+                body: ping.message || 'Check your shared task tracker ✅',
+                action: 'tasks',
+                tag: 'mochi-task',
+              });
+            }
           } else if (ping.kind === 'letter') {
             triggerHaptic([100, 60, 100, 60, 220]);
             showToast(
@@ -704,6 +781,14 @@ export function MochiBoard({
                 ? `🎁 ${pName}: ${ping.message}`
                 : `🎁 ${pName} sent you a special letter!`
             );
+            if (allowNative) {
+              void showNativeAndroidNotification({
+                title: `🎁 Special letter from ${pName}`,
+                body: ping.message || 'Tap to unwrap your gift on Mochi 💌',
+                action: 'letter',
+                tag: 'mochi-letter',
+              });
+            }
           }
         }
       )
@@ -1630,14 +1715,57 @@ export function MochiBoard({
     void refreshNativeAndroidWidgets();
   }, [demoMode, room.id, showToast, supabase]);
 
+  async function handleOpenChromePushSetup() {
+    const baseUrl =
+      typeof window !== 'undefined' &&
+      window.location.origin.startsWith('http')
+        ? window.location.origin
+        : 'https://mochi-six-kohl.vercel.app';
+    await openUrlInExternalBrowser(`${baseUrl}/?enable_push=1`);
+  }
+
   async function handleTogglePush() {
     if (demoMode || typeof window === 'undefined') return;
+
+    if (pushCapability === 'native-android') {
+      setPushBusy(true);
+      try {
+        if (nativeNotifEnabled) {
+          window.localStorage.setItem('mochi:native-notif-enabled', '0');
+          setNativeNotifEnabled(false);
+          showToast('Native APK alerts paused');
+          return;
+        }
+        const perm = await requestNativeAndroidNotificationPermission();
+        if (!perm.granted) {
+          if (!perm.notificationsEnabled) {
+            await openAndroidNotificationSettings();
+            showToast('Allow notifications for Mochi in Android Settings');
+          } else {
+            showToast('Notification permission was declined');
+          }
+          return;
+        }
+        window.localStorage.setItem('mochi:native-notif-enabled', '1');
+        setNativeNotifEnabled(true);
+        showToast('Native Android notifications enabled 🔔');
+        void showNativeAndroidNotification({
+          title: '🍡 Mochi Notifications On!',
+          body: 'You will get pings, Shared Notes, tasks & gifts right here.',
+          tag: 'mochi-welcome',
+        });
+      } finally {
+        setPushBusy(false);
+      }
+      return;
+    }
+
     if (!pushEnabled && pushCapability === 'ios-needs-homescreen') {
       showToast('Add Mochi to iPhone Home Screen first to enable alerts');
       return;
     }
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-      showToast('Push notifications are not supported on this browser');
+      showToast('Open Mochi in Chrome to enable 24/7 lock-screen push');
       return;
     }
 
@@ -1699,6 +1827,31 @@ export function MochiBoard({
   }
 
   async function handleSendTestPush(): Promise<TestPushOutcome> {
+    let nativeShown = false;
+    if (nativeNotifEnabled && hasNativeAndroidNotifications()) {
+      nativeShown = await showNativeAndroidNotification({
+        title: '🍡 Mochi Test Alert',
+        body: 'Native Android notifications are working!',
+        tag: 'mochi-test',
+      });
+    }
+
+    const shouldTryWebPush = pushEnabled || (pushStatus?.myDeviceCount ?? 0) > 0;
+    if (!shouldTryWebPush) {
+      if (nativeShown) {
+        return {
+          ok: true,
+          sent: 1,
+          message: 'Native alert shown! Link Chrome above if you also want alerts when Mochi is closed.',
+        };
+      }
+      return {
+        ok: false,
+        sent: 0,
+        message: 'No active push device yet. Enable notifications or link Chrome above.',
+      };
+    }
+
     const res = await notifyPartnerPush('nudge', 'Test ping from Mochi 🍡', {
       onlySelf: true,
       forceAlert: true,
@@ -1709,7 +1862,16 @@ export function MochiBoard({
       return {
         ok: true,
         sent: res.sent,
-        message: `Delivered to ${res.sent} device${res.sent === 1 ? '' : 's'}! Check your notification tray 🔔`,
+        message: nativeShown
+          ? `Delivered native alert + Web Push to ${res.sent} device${res.sent === 1 ? '' : 's'}! Check your notification tray 🔔`
+          : `Delivered to ${res.sent} device${res.sent === 1 ? '' : 's'}! Check your notification tray 🔔`,
+      };
+    }
+    if (nativeShown) {
+      return {
+        ok: true,
+        sent: 1,
+        message: 'Native alert shown! (Web Push did not deliver—re-open Chrome push setup if needed.)',
       };
     }
     return {
@@ -2021,12 +2183,54 @@ export function MochiBoard({
 
       <InstallGuideBanner />
 
+      {initialEnablePush && !demoMode && (
+        <div
+          className={`rounded-2xl border p-3.5 flex items-center justify-between gap-2.5 shadow-xs shrink-0 ${
+            pushEnabled
+              ? 'bg-[#F0FAF5] border-[#A7D7C5] text-[#2F6F54]'
+              : 'bg-[#FFFDF9] border-[#A7D7C5] text-[#2D2926]'
+          }`}
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            {pushEnabled ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-[#2F6F54]" />
+            ) : (
+              <Bell className="w-4 h-4 shrink-0 mt-0.5 text-[#2F6F54]" />
+            )}
+            <div className="min-w-0">
+              <p className="text-xs font-bold">
+                {pushEnabled
+                  ? '24/7 Lock-Screen Push is Active!'
+                  : 'Finish 24/7 Lock-Screen Push Setup'}
+              </p>
+              <p className="text-[11px] opacity-85 leading-snug">
+                {pushEnabled
+                  ? 'You can close Chrome and go back to your Mochi app. Alerts will arrive even when Mochi is closed.'
+                  : 'Tap Enable to link Chrome push notifications to your Mochi account (zero Firebase setup).'}
+              </p>
+            </div>
+          </div>
+          {!pushEnabled && (
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={handleTogglePush}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold shrink-0 disabled:opacity-50"
+            >
+              {pushBusy ? '...' : 'Enable'}
+            </button>
+          )}
+        </div>
+      )}
+
       <PushPermissionBanner
         demoMode={demoMode}
-        pushEnabled={pushEnabled}
+        pushEnabled={pushEnabled || nativeNotifEnabled}
         pushBusy={pushBusy}
         capability={pushCapability}
+        hasSubscribedDevice={(pushStatus?.myDeviceCount ?? 0) > 0}
         onEnablePush={handleTogglePush}
+        onOpenChromePushSetup={handleOpenChromePushSetup}
       />
 
       {activeTab === 'board' ? (
@@ -2233,6 +2437,7 @@ export function MochiBoard({
           me={me}
           demoMode={demoMode}
           pushEnabled={pushEnabled}
+          nativeNotifEnabled={nativeNotifEnabled}
           pushBusy={pushBusy}
           pushCapability={pushCapability}
           pushStatus={pushStatus}
@@ -2242,6 +2447,10 @@ export function MochiBoard({
           onOpenCustomize={handleOpenCustomize}
           onTogglePush={handleTogglePush}
           onSendTestPush={handleSendTestPush}
+          onOpenChromePushSetup={handleOpenChromePushSetup}
+          onOpenAndroidNotifSettings={async () => {
+            await openAndroidNotificationSettings();
+          }}
           onUpdateNotificationPrefs={handleUpdateNotificationPrefs}
           onUpdateProfile={handleUpdateProfile}
           installedAppVersion={installedAppVersion}
