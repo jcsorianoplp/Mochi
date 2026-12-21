@@ -2,6 +2,7 @@ export interface InstalledAppVersion {
   versionCode: number;
   versionName: string;
   canInstallPackages: boolean;
+  signingCertSha256?: string;
 }
 
 export interface LatestAppRelease {
@@ -11,6 +12,8 @@ export interface LatestAppRelease {
   releaseNotes: string;
   publishedAt: string | null;
   downloadUrl: string | null;
+  signedRelease?: boolean;
+  signingCertSha256?: string | null;
 }
 
 export interface DownloadProgressPayload {
@@ -62,6 +65,16 @@ export function isUpdateAvailable(
 ): boolean {
   if (!latest || !latest.available || !latest.downloadUrl) return false;
   return latest.versionCode > installedVersionCode;
+}
+
+export function hasSigningKeyMismatch(
+  installed: InstalledAppVersion | null,
+  latest: LatestAppRelease | null
+): boolean {
+  const installedFp = installed?.signingCertSha256?.trim().replace(/:/g, '').toLowerCase();
+  const latestFp = latest?.signingCertSha256?.trim().replace(/:/g, '').toLowerCase();
+  if (!installedFp || !latestFp) return false;
+  return installedFp !== latestFp;
 }
 
 export async function getInstalledAndroidVersion(): Promise<InstalledAppVersion | null> {

@@ -10,12 +10,10 @@ on:
   push:
     branches: [main]
     paths:
-      - 'src/**'
-      - 'public/**'
-      - 'package.json'
       - 'android/**'
       - 'capacitor.config.ts'
       - 'mobile-fallback/**'
+      - 'public/icons/**'
       - '.github/workflows/build-android-apk.yml'
 
 permissions:
@@ -55,7 +53,7 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Decode optional release signing keystore
+      - name: Decode and validate release signing keystore
         id: keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -63,39 +61,76 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
-            KEYSTORE_PATH="${RUNNER_TEMP}/mochi-release.keystore"
-            VALIDATION_PATH="${RUNNER_TEMP}/mochi-release-validation.csr"
-            VALID_KEYSTORE=false
-            if printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_PATH}" \
-              && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] \
-              && [ -n "${ANDROID_KEY_ALIAS}" ] \
-              && [ -n "${ANDROID_KEY_PASSWORD}" ]; then
-              for KEYSTORE_TYPE in PKCS12 JKS; do
-                if keytool -certreq \
-                  -alias "${ANDROID_KEY_ALIAS}" \
-                  -keystore "${KEYSTORE_PATH}" \
-                  -storetype "${KEYSTORE_TYPE}" \
-                  -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
-                  -keypass "${ANDROID_KEY_PASSWORD}" \
-                  -file "${VALIDATION_PATH}" >/dev/null 2>&1; then
-                  VALID_KEYSTORE=true
-                  break
-                fi
-              done
-            fi
-            rm -f "${VALIDATION_PATH}"
-            if [ "${VALID_KEYSTORE}" = "true" ]; then
-              echo "signed=true" >> "${GITHUB_OUTPUT}"
-              echo "path=${KEYSTORE_PATH}" >> "${GITHUB_OUTPUT}"
-            else
-              rm -f "${KEYSTORE_PATH}"
-              echo "::warning::Optional Android release signing credentials are invalid; falling back to the debug APK."
-              echo "signed=false" >> "${GITHUB_OUTPUT}"
-            fi
-          else
+          TRIMMED_B64="$(printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '[:space:]')"
+          TRIMMED_STORE_PW="$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          TRIMMED_ALIAS="$(printf '%s' "${ANDROID_KEY_ALIAS}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          TRIMMED_KEY_PW="$(printf '%s' "${ANDROID_KEY_PASSWORD}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+
+          if [ -z "${TRIMMED_B64}" ] && [ -z "${TRIMMED_STORE_PW}" ] && [ -z "${TRIMMED_ALIAS}" ] && [ -z "${TRIMMED_KEY_PW}" ]; then
+            echo "::warning::No Android release signing secrets configured; building an unsigned debug APK."
             echo "signed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
           fi
+
+          if [ -z "${TRIMMED_B64}" ]; then
+            echo "::error::Missing required GitHub repository secret: ANDROID_KEYSTORE_BASE64"
+            exit 1
+          fi
+          if [ -z "${TRIMMED_STORE_PW}" ]; then
+            echo "::error::Missing required GitHub repository secret: ANDROID_KEYSTORE_PASSWORD"
+            exit 1
+          fi
+          if [ -z "${TRIMMED_ALIAS}" ]; then
+            echo "::error::Missing required GitHub repository secret: ANDROID_KEY_ALIAS"
+            exit 1
+          fi
+          if [ -z "${TRIMMED_KEY_PW}" ]; then
+            echo "::error::Missing required GitHub repository secret: ANDROID_KEY_PASSWORD"
+            exit 1
+          fi
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/mochi-release.keystore"
+          VALIDATION_PATH="${RUNNER_TEMP}/mochi-release-validation.csr"
+
+          if ! printf '%s' "${TRIMMED_B64}" | base64 -d > "${KEYSTORE_PATH}"; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 could not be decoded as valid base64. Re-copy the single base64 line from github-android-secrets.txt."
+            exit 1
+          fi
+
+          KS_SIZE=$(wc -c < "${KEYSTORE_PATH}")
+          echo "Decoded keystore size: ${KS_SIZE} bytes"
+          if [ "${KS_SIZE}" -lt 100 ]; then
+            echo "::error::Decoded keystore is unexpectedly small (${KS_SIZE} bytes). Check ANDROID_KEYSTORE_BASE64."
+            exit 1
+          fi
+
+          if ! keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" >/dev/null 2>&1; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD failed to open the decoded keystore (verify both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD match github-android-secrets.txt with no extra lines or typos)."
+            exit 1
+          fi
+
+          if ! keytool -certreq \
+            -alias "${TRIMMED_ALIAS}" \
+            -keystore "${KEYSTORE_PATH}" \
+            -storepass "${TRIMMED_STORE_PW}" \
+            -keypass "${TRIMMED_KEY_PW}" \
+            -file "${VALIDATION_PATH}" >/dev/null 2>&1; then
+            echo "Aliases found in keystore:"
+            keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" | grep -E "Alias name|PrivateKeyEntry|trustedCertEntry" || true
+            rm -f "${VALIDATION_PATH}" "${KEYSTORE_PATH}"
+            echo "::error::ANDROID_KEY_ALIAS ('${TRIMMED_ALIAS}') or ANDROID_KEY_PASSWORD did not match the keystore private key."
+            exit 1
+          fi
+
+          rm -f "${VALIDATION_PATH}"
+          echo "::add-mask::${TRIMMED_STORE_PW}"
+          echo "::add-mask::${TRIMMED_KEY_PW}"
+          echo "MOCHI_TRIMMED_STORE_PASSWORD=${TRIMMED_STORE_PW}" >> "${GITHUB_ENV}"
+          echo "MOCHI_TRIMMED_KEY_ALIAS=${TRIMMED_ALIAS}" >> "${GITHUB_ENV}"
+          echo "MOCHI_TRIMMED_KEY_PASSWORD=${TRIMMED_KEY_PW}" >> "${GITHUB_ENV}"
+          echo "signed=true" >> "${GITHUB_OUTPUT}"
+          echo "path=${KEYSTORE_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "Release keystore validated successfully (alias: ${TRIMMED_ALIAS})."
 
       - name: Build Android APK
         working-directory: android
@@ -103,9 +138,6 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.0.${{ github.run_number }}
           KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
           if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
@@ -113,16 +145,25 @@ jobs:
               -PMOCHI_VERSION_CODE="${VERSION_CODE}" \
               -PMOCHI_VERSION_NAME="${VERSION_NAME}" \
               -PMOCHI_KEYSTORE_PATH="${KEYSTORE_PATH}" \
-              -PMOCHI_KEYSTORE_PASSWORD="${KEYSTORE_PASSWORD}" \
-              -PMOCHI_KEY_ALIAS="${KEY_ALIAS}" \
-              -PMOCHI_KEY_PASSWORD="${KEY_PASSWORD}"
+              -PMOCHI_KEYSTORE_PASSWORD="${MOCHI_TRIMMED_STORE_PASSWORD}" \
+              -PMOCHI_KEY_ALIAS="${MOCHI_TRIMMED_KEY_ALIAS}" \
+              -PMOCHI_KEY_PASSWORD="${MOCHI_TRIMMED_KEY_PASSWORD}"
             cp app/build/outputs/apk/release/app-release.apk ../Mochi-android.apk
+            echo "APK_SIGNED_RELEASE=true" >> "${GITHUB_ENV}"
           else
             ./gradlew assembleDebug --no-daemon --stacktrace \
               -PMOCHI_VERSION_CODE="${VERSION_CODE}" \
               -PMOCHI_VERSION_NAME="${VERSION_NAME}"
             cp app/build/outputs/apk/debug/app-debug.apk ../Mochi-android.apk
+            echo "APK_SIGNED_RELEASE=false" >> "${GITHUB_ENV}"
           fi
+
+          CERT_INFO="$(keytool -printcert -jarfile ../Mochi-android.apk || true)"
+          echo "--- APK Signing Certificate ---"
+          echo "${CERT_INFO}" | grep -E "Owner:|SHA256:" || true
+          CERT_SHA256="$(echo "${CERT_INFO}" | awk '/SHA256:/ {gsub(/:/,"",$2); print tolower($2); exit}')"
+          echo "APK_SIGNING_SHA256=${CERT_SHA256}" >> "${GITHUB_ENV}"
+          echo "Captured signingCertSha256: ${CERT_SHA256}"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -176,10 +217,11 @@ jobs:
           VERSION_NAME: 1.0.${{ github.run_number }}
           RELEASE_NOTES: ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Latest Mochi Android update' }}
         run: |
-          node -e "const fs = require('fs'); fs.writeFileSync('version.json', JSON.stringify({ versionCode: Number(process.env.VERSION_CODE), versionName: process.env.VERSION_NAME, releaseNotes: (process.env.RELEASE_NOTES || '').slice(0, 240), publishedAt: new Date().toISOString() }, null, 2));"
+          node -e "const fs = require('fs'); fs.writeFileSync('version.json', JSON.stringify({ versionCode: Number(process.env.VERSION_CODE), versionName: process.env.VERSION_NAME, releaseNotes: (process.env.RELEASE_NOTES || '').slice(0, 240), publishedAt: new Date().toISOString(), signedRelease: process.env.APK_SIGNED_RELEASE === 'true', signingCertSha256: process.env.APK_SIGNING_SHA256 || null }, null, 2));"
           NOTES="Latest Mochi Android build (v${VERSION_NAME}): ${RELEASE_NOTES}
 
-          Download Mochi-android.apk on your Android phone to install Mochi with its Shared Note, Task Tracker, native Home-Screen Widget, shortcuts, and built-in auto-updater."
+          Signed release: ${APK_SIGNED_RELEASE}
+          Download Mochi-android.apk on your Android phone to install Mochi with its Shared Note, Task Tracker, Anniversary Letters, native Home-Screen Widget, shortcuts, and built-in auto-updater."
           if gh release view android-latest >/dev/null 2>&1; then
             gh release upload android-latest Mochi-android.apk version.json --clobber
             gh release edit android-latest \

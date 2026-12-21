@@ -1,14 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { Download, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { Download, ExternalLink, RefreshCw, ShieldAlert, X } from 'lucide-react';
 import type { LatestAppRelease } from '@/lib/app-updater';
+
+const GITHUB_RELEASE_PAGE_URL =
+  'https://github.com/jcsorianoplp/Mochi/releases/tag/android-latest';
 
 interface AppUpdateBannerProps {
   release: LatestAppRelease | null;
   downloading: boolean;
   progressPercent: number;
   needsPermission: boolean;
+  signingMismatch?: boolean;
   errorMessage: string | null;
   onStartUpdate: () => Promise<void>;
   onOpenInstallSettings: () => Promise<void>;
@@ -20,6 +24,7 @@ export function AppUpdateBanner({
   downloading,
   progressPercent,
   needsPermission,
+  signingMismatch = false,
   errorMessage,
   onStartUpdate,
   onOpenInstallSettings,
@@ -56,6 +61,8 @@ export function AppUpdateBanner({
             <p className="text-[11px] text-[#7C726A] leading-snug">
               {needsPermission
                 ? 'Allow "Install unknown apps" for Mochi once, then return and tap Install.'
+                : signingMismatch
+                ? "One-time reinstall required: This release uses Mochi's permanent signing key. Uninstall your old test APK once, then install the new release—all future updates will install in 1 tap!"
                 : release.releaseNotes || 'Tap to download and install the newest Android version.'}
             </p>
           </div>
@@ -102,7 +109,17 @@ export function AppUpdateBanner({
 
       {!downloading && (
         <div className="flex items-center gap-2">
-          {needsPermission ? (
+          {signingMismatch ? (
+            <a
+              href={GITHUB_RELEASE_PAGE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[#2D2926] text-[#FAF7F2] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.99] transition"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-[#F4A5AE]" />
+              Open APK Download Page
+            </a>
+          ) : needsPermission ? (
             <>
               <button
                 type="button"
@@ -133,7 +150,7 @@ export function AppUpdateBanner({
         </div>
       )}
 
-      {!downloading && (
+      {!downloading && !signingMismatch && !release.signedRelease && (
         <p className="text-[10px] text-[#7C726A] leading-snug">
           If Android says &quot;App not installed&quot;, uninstall the older test APK once and install the new release.
         </p>

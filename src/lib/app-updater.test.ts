@@ -3,6 +3,7 @@ import {
   downloadAndInstallAndroidUpdate,
   getInstalledAndroidVersion,
   hasNativeAndroidUpdater,
+  hasSigningKeyMismatch,
   isUpdateAvailable,
 } from './app-updater';
 
@@ -77,5 +78,32 @@ describe('app updater helpers', () => {
     expect(
       await downloadAndInstallAndroidUpdate('https://signed.example/mochi.apk')
     ).toEqual({ status: 'installer_opened' });
+  });
+
+  it('detects APK signing certificate mismatches cleanly', () => {
+    const installed = {
+      versionCode: 5,
+      versionName: '1.0.5',
+      canInstallPackages: true,
+      signingCertSha256: 'aaaa1111',
+    };
+    const sameKeyLatest = {
+      available: true,
+      versionCode: 10,
+      versionName: '1.0.10',
+      releaseNotes: '',
+      publishedAt: null,
+      downloadUrl: 'https://example.com/mochi.apk',
+      signingCertSha256: 'AAAA1111',
+    };
+    const diffKeyLatest = {
+      ...sameKeyLatest,
+      signingCertSha256: 'bbbb2222',
+    };
+
+    expect(hasSigningKeyMismatch(installed, sameKeyLatest)).toBe(false);
+    expect(hasSigningKeyMismatch(installed, diffKeyLatest)).toBe(true);
+    expect(hasSigningKeyMismatch({ ...installed, signingCertSha256: '' }, diffKeyLatest)).toBe(false);
+    expect(hasSigningKeyMismatch(installed, { ...diffKeyLatest, signingCertSha256: null })).toBe(false);
   });
 });

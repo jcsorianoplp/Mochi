@@ -44,6 +44,7 @@ import {
   fetchLatestAndroidRelease,
   getInstalledAndroidVersion,
   hasNativeAndroidUpdater,
+  hasSigningKeyMismatch,
   isUpdateAvailable,
   openAndroidInstallSettings,
   subscribeUpdateDownloadProgress,
@@ -1963,6 +1964,7 @@ export function MochiBoard({
         downloading={updateDownloading}
         progressPercent={updateProgress}
         needsPermission={updateNeedsPermission}
+        signingMismatch={hasSigningKeyMismatch(installedAppVersion, availableUpdate)}
         errorMessage={updateError}
         onStartUpdate={handleStartAppUpdate}
         onOpenInstallSettings={async () => {

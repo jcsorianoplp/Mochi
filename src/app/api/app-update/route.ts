@@ -13,6 +13,8 @@ interface ReleasePayload {
   releaseNotes: string;
   publishedAt: string | null;
   downloadUrl: string | null;
+  signedRelease?: boolean;
+  signingCertSha256?: string | null;
 }
 
 async function fetchPublicGithubRelease(): Promise<ReleasePayload | null> {
@@ -27,6 +29,8 @@ async function fetchPublicGithubRelease(): Promise<ReleasePayload | null> {
       versionName?: string;
       releaseNotes?: string;
       publishedAt?: string;
+      signedRelease?: boolean;
+      signingCertSha256?: string | null;
     };
     const versionCode = Number(data.versionCode || 0);
     if (!Number.isFinite(versionCode) || versionCode <= 0) return null;
@@ -38,6 +42,11 @@ async function fetchPublicGithubRelease(): Promise<ReleasePayload | null> {
       releaseNotes: data.releaseNotes || 'Latest Mochi Android update',
       publishedAt: data.publishedAt || null,
       downloadUrl: `${GITHUB_RELEASE_BASE}/Mochi-android.apk`,
+      signedRelease: Boolean(data.signedRelease),
+      signingCertSha256:
+        typeof data.signingCertSha256 === 'string' && data.signingCertSha256.trim()
+          ? data.signingCertSha256.trim().toLowerCase()
+          : null,
     };
   } catch {
     return null;
@@ -78,6 +87,8 @@ export async function GET() {
           releaseNotes: latest.release_notes || 'Bug fixes and improvements',
           publishedAt: latest.created_at,
           downloadUrl: signed.signedUrl,
+          signedRelease: false,
+          signingCertSha256: null,
         };
       }
     }
@@ -101,6 +112,8 @@ export async function GET() {
           releaseNotes: '',
           publishedAt: null,
           downloadUrl: null,
+          signedRelease: false,
+          signingCertSha256: null,
         },
         { headers: { 'Cache-Control': 'no-store' } }
       );
