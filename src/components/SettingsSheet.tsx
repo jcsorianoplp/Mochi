@@ -15,6 +15,7 @@ import {
   Send,
   Share,
   Smartphone,
+  UserMinus,
 } from 'lucide-react';
 import { AdaptiveSheet } from '@/components/AdaptiveSheet';
 import { validateNewPassword } from '@/lib/auth-redirect';
@@ -60,6 +61,7 @@ interface SettingsSheetProps {
   installedAppVersion?: { versionCode: number; versionName: string } | null;
   onCheckForUpdates?: () => Promise<{ status: 'up-to-date' | 'update-found' | 'reloading' | 'error'; message: string }>;
   onChangePassword?: (newPassword: string) => Promise<{ ok: boolean; message: string }>;
+  onLeaveRoom?: () => Promise<{ ok: boolean; message?: string }>;
   onSignOut: () => Promise<void>;
 }
 
@@ -105,6 +107,7 @@ export function SettingsSheet({
   installedAppVersion = null,
   onCheckForUpdates,
   onChangePassword,
+  onLeaveRoom,
   onSignOut,
 }: SettingsSheetProps) {
   const [name, setName] = useState(me.display_name);
@@ -123,6 +126,9 @@ export function SettingsSheet({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
+  const [leavingRoom, setLeavingRoom] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
 
   useEffect(() => {
     setName(me.display_name);
@@ -203,6 +209,20 @@ export function SettingsSheet({
       }
     } finally {
       setSavingPassword(false);
+    }
+  }
+
+  async function handleConfirmLeave() {
+    if (!onLeaveRoom) return;
+    setLeavingRoom(true);
+    setLeaveError(null);
+    try {
+      const result = await onLeaveRoom();
+      if (!result.ok) {
+        setLeaveError(result.message || 'Could not leave this space right now.');
+      }
+    } finally {
+      setLeavingRoom(false);
     }
   }
 
@@ -564,6 +584,66 @@ export function SettingsSheet({
                   {savingPassword ? 'Saving...' : 'Save New Password'}
                 </button>
               </form>
+            )}
+          </div>
+        )}
+
+        {!demoMode && onLeaveRoom && (
+          <div className="bg-[#FFFDF9] border border-[#EAE2D6] rounded-2xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-bold text-[#2D2926] flex items-center gap-1.5">
+                  <UserMinus className="w-3.5 h-3.5 text-[#C74B5B]" />
+                  Leave This Space
+                </p>
+                <p className="text-[11px] text-[#7C726A]">
+                  Unpair from this room to create or join a new Mochi space. You&apos;ll stay signed in.
+                </p>
+              </div>
+              {!confirmLeaveOpen && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmLeaveOpen(true);
+                    setLeaveError(null);
+                  }}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FFF0F2] border border-[#F8CFD5] text-xs font-semibold text-[#C74B5B] shrink-0"
+                >
+                  Leave
+                </button>
+              )}
+            </div>
+
+            {confirmLeaveOpen && (
+              <div className="rounded-xl bg-[#FFF0F2] border border-[#F8CFD5] p-3 space-y-2.5">
+                <p className="text-[11px] text-[#8F2D3B] leading-snug">
+                  You&apos;ll leave <strong>{room.name}</strong> and go straight to the Create / Join screen. If you&apos;re the last member in this space, its notes, doodles, and tasks will be cleared.
+                </p>
+                {leaveError && (
+                  <p className="text-[11px] font-semibold text-[#C74B5B]">{leaveError}</p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={leavingRoom}
+                    onClick={() => {
+                      setConfirmLeaveOpen(false);
+                      setLeaveError(null);
+                    }}
+                    className="flex-1 min-h-[38px] rounded-xl bg-[#FFFDF9] border border-[#EAE2D6] text-xs font-semibold text-[#2D2926] disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={leavingRoom}
+                    onClick={handleConfirmLeave}
+                    className="flex-1 min-h-[38px] rounded-xl bg-[#C74B5B] text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {leavingRoom ? 'Leaving...' : 'Yes, Leave Space'}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         )}

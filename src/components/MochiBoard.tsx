@@ -23,7 +23,10 @@ import {
   type PushCapabilityState,
 } from '@/lib/notifications';
 import { useAdaptiveViewport } from '@/components/AdaptiveViewportProvider';
-import { refreshNativeAndroidWidgets } from '@/lib/native-android';
+import {
+  clearNativeAndroidWidget,
+  refreshNativeAndroidWidgets,
+} from '@/lib/native-android';
 import { PresenceHeader } from '@/components/PresenceHeader';
 import { LiveCanvas } from '@/components/LiveCanvas';
 import { StatusPills } from '@/components/StatusPills';
@@ -537,6 +540,14 @@ export function MochiBoard({
         'postgres_changes',
         { event: '*', schema: 'public', table: 'room_members', filter: `room_id=eq.${room.id}` },
         (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as { user_id?: string } | undefined;
+            if (oldRow?.user_id && oldRow.user_id !== me.user_id) {
+              setPartner(null);
+              showToast('Your partner left this Mochi space');
+            }
+            return;
+          }
           const row = payload.new as RoomMember | undefined;
           if (!row?.user_id) return;
           if (row.user_id === me.user_id) {
@@ -1425,6 +1436,28 @@ export function MochiBoard({
     return { ok: true, message: 'Password updated! Use it next time you sign in.' };
   }
 
+  async function handleLeaveRoom(): Promise<{ ok: boolean; message?: string }> {
+    if (demoMode || !supabase) {
+      return { ok: false, message: 'Sign in to leave a space.' };
+    }
+    const { error } = await supabase.rpc('leave_mochi_room');
+    if (error) {
+      return { ok: false, message: error.message };
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(`mochi:widget-prefs:v2:${me.user_id}`);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    void clearNativeAndroidWidget();
+    setSettingsOpen(false);
+    router.push('/onboarding');
+    router.refresh();
+    return { ok: true };
+  }
+
   async function handleSignOut() {
     if (demoMode) {
       router.push('/login');
@@ -1796,6 +1829,7 @@ export function MochiBoard({
           installedAppVersion={installedAppVersion}
           onCheckForUpdates={handleCheckForUpdates}
           onChangePassword={handleChangePassword}
+          onLeaveRoom={handleLeaveRoom}
           onSignOut={handleSignOut}
         />
       )}
