@@ -59,11 +59,40 @@ jobs:
         id: keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
-            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/mochi-release.keystore"
-            echo "signed=true" >> "${GITHUB_OUTPUT}"
-            echo "path=${RUNNER_TEMP}/mochi-release.keystore" >> "${GITHUB_OUTPUT}"
+            KEYSTORE_PATH="${RUNNER_TEMP}/mochi-release.keystore"
+            VALIDATION_PATH="${RUNNER_TEMP}/mochi-release-validation.csr"
+            VALID_KEYSTORE=false
+            if printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_PATH}" \
+              && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ] \
+              && [ -n "${ANDROID_KEY_ALIAS}" ] \
+              && [ -n "${ANDROID_KEY_PASSWORD}" ]; then
+              for KEYSTORE_TYPE in PKCS12 JKS; do
+                if keytool -certreq \
+                  -alias "${ANDROID_KEY_ALIAS}" \
+                  -keystore "${KEYSTORE_PATH}" \
+                  -storetype "${KEYSTORE_TYPE}" \
+                  -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
+                  -keypass "${ANDROID_KEY_PASSWORD}" \
+                  -file "${VALIDATION_PATH}" >/dev/null 2>&1; then
+                  VALID_KEYSTORE=true
+                  break
+                fi
+              done
+            fi
+            rm -f "${VALIDATION_PATH}"
+            if [ "${VALID_KEYSTORE}" = "true" ]; then
+              echo "signed=true" >> "${GITHUB_OUTPUT}"
+              echo "path=${KEYSTORE_PATH}" >> "${GITHUB_OUTPUT}"
+            else
+              rm -f "${KEYSTORE_PATH}"
+              echo "::warning::Optional Android release signing credentials are invalid; falling back to the debug APK."
+              echo "signed=false" >> "${GITHUB_OUTPUT}"
+            fi
           else
             echo "signed=false" >> "${GITHUB_OUTPUT}"
           fi
