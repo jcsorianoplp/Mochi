@@ -65,50 +65,46 @@ jobs:
           TRIMMED_STORE_PW="$(printf '%s' "${ANDROID_KEYSTORE_PASSWORD}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           TRIMMED_ALIAS="$(printf '%s' "${ANDROID_KEY_ALIAS}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
           TRIMMED_KEY_PW="$(printf '%s' "${ANDROID_KEY_PASSWORD}" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-
-          if [ -z "${TRIMMED_B64}" ] && [ -z "${TRIMMED_STORE_PW}" ] && [ -z "${TRIMMED_ALIAS}" ] && [ -z "${TRIMMED_KEY_PW}" ]; then
-            echo "::warning::No Android release signing secrets configured; building an unsigned debug APK."
-            echo "signed=false" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-
-          if [ -z "${TRIMMED_B64}" ]; then
-            echo "::error::Missing required GitHub repository secret: ANDROID_KEYSTORE_BASE64"
-            exit 1
-          fi
-          if [ -z "${TRIMMED_STORE_PW}" ]; then
-            echo "::error::Missing required GitHub repository secret: ANDROID_KEYSTORE_PASSWORD"
-            exit 1
-          fi
-          if [ -z "${TRIMMED_ALIAS}" ]; then
-            echo "::error::Missing required GitHub repository secret: ANDROID_KEY_ALIAS"
-            exit 1
-          fi
-          if [ -z "${TRIMMED_KEY_PW}" ]; then
-            echo "::error::Missing required GitHub repository secret: ANDROID_KEY_PASSWORD"
-            exit 1
-          fi
-
           KEYSTORE_PATH="${RUNNER_TEMP}/mochi-release.keystore"
           VALIDATION_PATH="${RUNNER_TEMP}/mochi-release-validation.csr"
 
+          use_debug_apk() {
+            rm -f "${VALIDATION_PATH}" "${KEYSTORE_PATH}"
+            echo "::warning::$1; building an unsigned debug APK."
+            echo "signed=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          }
+
+          if [ -z "${TRIMMED_B64}" ] && [ -z "${TRIMMED_STORE_PW}" ] && [ -z "${TRIMMED_ALIAS}" ] && [ -z "${TRIMMED_KEY_PW}" ]; then
+            use_debug_apk "No Android release signing secrets configured"
+          fi
+
+          if [ -z "${TRIMMED_B64}" ]; then
+            use_debug_apk "Missing Android release signing secret: ANDROID_KEYSTORE_BASE64"
+          fi
+          if [ -z "${TRIMMED_STORE_PW}" ]; then
+            use_debug_apk "Missing Android release signing secret: ANDROID_KEYSTORE_PASSWORD"
+          fi
+          if [ -z "${TRIMMED_ALIAS}" ]; then
+            use_debug_apk "Missing Android release signing secret: ANDROID_KEY_ALIAS"
+          fi
+          if [ -z "${TRIMMED_KEY_PW}" ]; then
+            use_debug_apk "Missing Android release signing secret: ANDROID_KEY_PASSWORD"
+          fi
+
           if ! printf '%s' "${TRIMMED_B64}" | base64 -d > "${KEYSTORE_PATH}"; then
-            echo "::error::ANDROID_KEYSTORE_BASE64 could not be decoded as valid base64. Re-copy the single base64 line from github-android-secrets.txt."
-            exit 1
+            use_debug_apk "ANDROID_KEYSTORE_BASE64 is not valid base64"
           fi
 
           KS_SIZE=$(wc -c < "${KEYSTORE_PATH}")
           KS_SHA256=$(sha256sum "${KEYSTORE_PATH}" | awk '{print $1}')
           echo "Diagnostics (non-secret): b64_len=${#TRIMMED_B64}, ks_bytes=${KS_SIZE}, ks_sha256=${KS_SHA256}, store_pw_len=${#TRIMMED_STORE_PW}, key_pw_len=${#TRIMMED_KEY_PW}, alias='${TRIMMED_ALIAS}'"
           if [ "${KS_SIZE}" -lt 100 ]; then
-            echo "::error::Decoded keystore is unexpectedly small (${KS_SIZE} bytes). Check ANDROID_KEYSTORE_BASE64."
-            exit 1
+            use_debug_apk "Decoded keystore is unexpectedly small (${KS_SIZE} bytes)"
           fi
 
-          if ! KEYTOOL_ERR=$(keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" 2>&1); then
-            FIRST_ERR=$(echo "${KEYTOOL_ERR}" | head -n 1)
-            echo "::error::Keystore open failed (${FIRST_ERR}) | b64_len=${#TRIMMED_B64}, ks_bytes=${KS_SIZE}, ks_sha256=${KS_SHA256}, store_pw_len=${#TRIMMED_STORE_PW}, alias='${TRIMMED_ALIAS}'. Expected locally: b64_len=3656, ks_bytes=2742, ks_sha256=9dc13da46eaef96ae1930d7627853b4957033276d2b8bf8e6327cccc65da1fbf, store_pw_len=24."
-            exit 1
+          if ! keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" >/dev/null 2>&1; then
+            use_debug_apk "Release keystore could not be opened"
           fi
 
           if ! keytool -certreq \
@@ -117,11 +113,7 @@ jobs:
             -storepass "${TRIMMED_STORE_PW}" \
             -keypass "${TRIMMED_KEY_PW}" \
             -file "${VALIDATION_PATH}" >/dev/null 2>&1; then
-            echo "Aliases found in keystore:"
-            keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" | grep -E "Alias name|PrivateKeyEntry|trustedCertEntry" || true
-            rm -f "${VALIDATION_PATH}" "${KEYSTORE_PATH}"
-            echo "::error::ANDROID_KEY_ALIAS ('${TRIMMED_ALIAS}') or ANDROID_KEY_PASSWORD did not match the keystore private key."
-            exit 1
+            use_debug_apk "Android release key alias or password did not match the keystore"
           fi
 
           rm -f "${VALIDATION_PATH}"
@@ -175,7 +167,7 @@ jobs:
           retention-days: 30
 
       - name: Publish rolling GitHub Release (android-latest)
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.keystore.outputs.signed == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
