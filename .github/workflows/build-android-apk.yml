@@ -33,7 +33,7 @@ jobs:
           cache: 'npm'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -98,14 +98,16 @@ jobs:
           fi
 
           KS_SIZE=$(wc -c < "${KEYSTORE_PATH}")
-          echo "Decoded keystore size: ${KS_SIZE} bytes"
+          KS_SHA256=$(sha256sum "${KEYSTORE_PATH}" | awk '{print $1}')
+          echo "Diagnostics (non-secret): b64_len=${#TRIMMED_B64}, ks_bytes=${KS_SIZE}, ks_sha256=${KS_SHA256}, store_pw_len=${#TRIMMED_STORE_PW}, key_pw_len=${#TRIMMED_KEY_PW}, alias='${TRIMMED_ALIAS}'"
           if [ "${KS_SIZE}" -lt 100 ]; then
             echo "::error::Decoded keystore is unexpectedly small (${KS_SIZE} bytes). Check ANDROID_KEYSTORE_BASE64."
             exit 1
           fi
 
-          if ! keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" >/dev/null 2>&1; then
-            echo "::error::ANDROID_KEYSTORE_PASSWORD failed to open the decoded keystore (verify both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD match github-android-secrets.txt with no extra lines or typos)."
+          if ! KEYTOOL_ERR=$(keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${TRIMMED_STORE_PW}" 2>&1); then
+            FIRST_ERR=$(echo "${KEYTOOL_ERR}" | head -n 1)
+            echo "::error::Keystore open failed (${FIRST_ERR}) | b64_len=${#TRIMMED_B64}, ks_bytes=${KS_SIZE}, ks_sha256=${KS_SHA256}, store_pw_len=${#TRIMMED_STORE_PW}, alias='${TRIMMED_ALIAS}'. Expected locally: b64_len=3656, ks_bytes=2742, ks_sha256=9dc13da46eaef96ae1930d7627853b4957033276d2b8bf8e6327cccc65da1fbf, store_pw_len=24."
             exit 1
           fi
 
@@ -171,42 +173,6 @@ jobs:
           name: Mochi-android-apk
           path: Mochi-android.apk
           retention-days: 30
-
-      - name: Publish APK for In-App Auto-Updater (Supabase Storage)
-        if: github.ref == 'refs/heads/main'
-        continue-on-error: true
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: 1.0.${{ github.run_number }}
-          RELEASE_NOTES: ${{ github.event.inputs.release_notes || github.event.head_commit.message || 'Latest Mochi Android update' }}
-        run: |
-          BASE_URL="${SUPABASE_URL:-https://bouhdeffkjuthjjggtoi.supabase.co}"
-          if [ -z "${SUPABASE_SERVICE_ROLE_KEY}" ]; then
-            echo "SUPABASE_SERVICE_ROLE_KEY secret not set; skipping Supabase auto-updater publish."
-            exit 0
-          fi
-
-          APK_OBJECT_PATH="android/Mochi-v${VERSION_NAME}.apk"
-
-          curl -fsS -X POST "${BASE_URL}/storage/v1/object/mochi-releases/${APK_OBJECT_PATH}" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Content-Type: application/vnd.android.package-archive" \
-            -H "x-upsert: true" \
-            --data-binary "@Mochi-android.apk"
-
-          PAYLOAD=$(node -e "console.log(JSON.stringify({ platform: 'android', version_code: Number(process.env.VERSION_CODE), version_name: process.env.VERSION_NAME, apk_path: process.argv[1], release_notes: (process.env.RELEASE_NOTES || '').slice(0, 240) }))" "${APK_OBJECT_PATH}")
-
-          curl -fsS -X POST "${BASE_URL}/rest/v1/app_releases?on_conflict=platform,version_code" \
-            -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
-            -H "Content-Type: application/json" \
-            -H "Prefer: resolution=merge-duplicates" \
-            -d "${PAYLOAD}"
-
-          echo "Published Mochi v${VERSION_NAME} (code ${VERSION_CODE}) to Supabase auto-updater!"
 
       - name: Publish rolling GitHub Release (android-latest)
         if: github.ref == 'refs/heads/main'
