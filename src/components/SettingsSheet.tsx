@@ -77,6 +77,7 @@ const NOTIFICATION_CATEGORIES: {
   { key: 'doodle', label: 'Sticky Note Doodles', desc: 'Throttled alerts for new sketches' },
   { key: 'note', label: 'Shared Note', desc: 'When your partner posts a top note' },
   { key: 'task', label: 'Task Reminders & Updates', desc: 'Due-date alerts & new shared tasks' },
+  { key: 'letter', label: 'Anniversary Letters & Gifts', desc: 'When your partner sends or unlocks a gift letter' },
 ];
 
 const DENSITY_CHIPS: { value: DensityPreference; label: string }[] = [

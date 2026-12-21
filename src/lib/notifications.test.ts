@@ -54,6 +54,7 @@ describe('notifications capability and prefs helpers', () => {
       prompt: true,
       note: false,
       task: false,
+      letter: true,
     });
 
     expect(shouldSendDoodlePush(0, 1000)).toBe(true);

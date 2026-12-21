@@ -12,7 +12,7 @@ interface SendPushBody {
   forceAlert?: boolean;
 }
 
-const VALID_KINDS: PingKind[] = ['nudge', 'status', 'doodle', 'prompt', 'note', 'task'];
+const VALID_KINDS: PingKind[] = ['nudge', 'status', 'doodle', 'prompt', 'note', 'task', 'letter'];
 
 export async function POST(request: Request) {
   try {

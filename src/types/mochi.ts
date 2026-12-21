@@ -41,6 +41,34 @@ export interface NotificationPrefs {
   prompt: boolean;
   note: boolean;
   task: boolean;
+  letter: boolean;
+}
+
+export type GiftTheme = 'strawberry' | 'matcha' | 'butter' | 'lavender';
+export type LetterDeliveryMode = 'instant' | 'wait_together';
+
+export interface LetterPhoto {
+  id: string;
+  path: string;
+  caption?: string;
+  rotation: number;
+  signedUrl?: string;
+}
+
+export interface AnniversaryLetter {
+  id: string;
+  room_id: string;
+  sender_id: string;
+  title: string;
+  occasion_label: string;
+  body: string;
+  photos: LetterPhoto[];
+  gift_theme: GiftTheme;
+  delivery_mode: LetterDeliveryMode;
+  sent_at: string;
+  unlocked_at: string | null;
+  opened_at: string | null;
+  created_at: string;
 }
 
 export interface MiniNoteData {
@@ -218,7 +246,7 @@ export interface PromptJournalEntry {
   responses: PromptJournalResponse[];
 }
 
-export type PingKind = 'nudge' | 'status' | 'doodle' | 'prompt' | 'note' | 'task';
+export type PingKind = 'nudge' | 'status' | 'doodle' | 'prompt' | 'note' | 'task' | 'letter';
 
 export interface PingEvent {
   id: string;

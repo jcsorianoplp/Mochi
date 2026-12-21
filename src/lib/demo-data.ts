@@ -3,6 +3,7 @@ import { getDefaultWidgetPreferences } from '@/lib/widgets';
 import { DEFAULT_NOTIFICATION_PREFS } from '@/lib/notifications';
 import { computeRemindAt } from '@/lib/tasks';
 import type {
+  AnniversaryLetter,
   CanvasState,
   DailyPromptState,
   DoodleArchiveItem,
@@ -12,6 +13,11 @@ import type {
   SharedTask,
   StatusPreset,
 } from '@/types/mochi';
+
+function makeDemoPolaroidSvg(bg: string, emoji: string, line: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 260"><rect width="320" height="260" fill="${bg}"/><circle cx="160" cy="118" r="56" fill="rgba(255,255,255,0.6)"/><text x="160" y="138" text-anchor="middle" font-size="64">${emoji}</text><text x="160" y="218" text-anchor="middle" font-family="sans-serif" font-size="18" font-weight="600" fill="#2D2926">${line}</text></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 
 export const DEMO_ROOM_ID = 'demo-mochi-room';
 export const DEMO_ME_ID = 'demo-user-me';
@@ -181,5 +187,52 @@ export function createDemoBundle() {
   const journal: PromptJournalEntry[] = [];
   const archive: DoodleArchiveItem[] = [];
 
-  return { room, me, partner, presets, tasks, canvas, prompt, journal, archive };
+  const letters: AnniversaryLetter[] = [
+    {
+      id: 'demo-letter-1',
+      room_id: DEMO_ROOM_ID,
+      sender_id: DEMO_PARTNER_ID,
+      title: 'Happy 1st Anniversary! 💗',
+      occasion_label: 'Anniversary',
+      body: `My favorite person,\n\nThank you for turning ordinary weekdays into my favorite memories—late-night ramen runs, silly doodles on our fridge note, and every quiet laugh in between.\n\nHere's to a hundred more matcha dates, road trips, and little mornings together.\n\nAlways yours,\nMina 🍓`,
+      photos: [
+        {
+          id: 'dp-1',
+          path: '',
+          caption: 'Our first coffee date',
+          rotation: -3,
+          signedUrl: makeDemoPolaroidSvg('#FFE3E8', '☕', 'First Coffee'),
+        },
+        {
+          id: 'dp-2',
+          path: '',
+          caption: 'Sunset walk together',
+          rotation: 2.5,
+          signedUrl: makeDemoPolaroidSvg('#FFF1BF', '🌅', 'Golden Hour'),
+        },
+        {
+          id: 'dp-3',
+          path: '',
+          caption: 'Matcha run!',
+          rotation: -2,
+          signedUrl: makeDemoPolaroidSvg('#DDF3E8', '🍵', 'Matcha Date'),
+        },
+        {
+          id: 'dp-4',
+          path: '',
+          caption: 'Best night ever',
+          rotation: 3,
+          signedUrl: makeDemoPolaroidSvg('#EAE3FA', '✨', 'Forever'),
+        },
+      ],
+      gift_theme: 'strawberry',
+      delivery_mode: 'instant',
+      sent_at: fiveMinsAgo,
+      unlocked_at: fiveMinsAgo,
+      opened_at: null,
+      created_at: fiveMinsAgo,
+    },
+  ];
+
+  return { room, me, partner, presets, tasks, canvas, prompt, journal, archive, letters };
 }

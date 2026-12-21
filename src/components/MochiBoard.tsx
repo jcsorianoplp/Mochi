@@ -51,7 +51,15 @@ import {
   type LatestAppRelease,
 } from '@/lib/app-updater';
 import type { PushStatusInfo, TestPushOutcome } from '@/components/SettingsSheet';
+import { Gift, Heart } from 'lucide-react';
+import {
+  getUnopenedUnlockedLetters,
+  getWaitingPartnerLetters,
+  normalizeLetterPhotos,
+} from '@/lib/letters';
+import type { LetterComposerSubmitPayload } from '@/components/LetterComposerSheet';
 import type {
+  AnniversaryLetter,
   CanvasState,
   CanvasStroke,
   DensityPreference,
@@ -59,7 +67,6 @@ import type {
   NotificationPrefs,
   PingEvent,
   PingKind,
-  PromptJournalEntry,
   Room,
   RoomMember,
   SharedTask,
@@ -74,6 +81,16 @@ const FridgeArchiveSheet = dynamic(
   { ssr: false }
 );
 
+const GiftLetterModal = dynamic(
+  () => import('@/components/GiftLetterModal').then((m) => m.GiftLetterModal),
+  { ssr: false }
+);
+
+const LetterComposerSheet = dynamic(
+  () => import('@/components/LetterComposerSheet').then((m) => m.LetterComposerSheet),
+  { ssr: false }
+);
+
 const SettingsSheet = dynamic(
   () => import('@/components/SettingsSheet').then((m) => m.SettingsSheet),
   { ssr: false }
@@ -85,7 +102,7 @@ const WidgetCustomizerSheet = dynamic(
   { ssr: false }
 );
 
-export type ShortcutAction = 'ping' | 'draw' | 'note' | 'tasks' | 'widgets';
+export type ShortcutAction = 'ping' | 'draw' | 'note' | 'tasks' | 'widgets' | 'letter';
 
 interface MochiBoardProps {
   demoMode?: boolean;
@@ -97,6 +114,7 @@ interface MochiBoardProps {
   initialCanvas?: CanvasState;
   initialArchive?: DoodleArchiveItem[];
   initialTasks?: SharedTask[];
+  initialLetters?: AnniversaryLetter[];
 }
 
 export function MochiBoard({
@@ -109,6 +127,7 @@ export function MochiBoard({
   initialCanvas,
   initialArchive = [],
   initialTasks = [],
+  initialLetters = [],
 }: MochiBoardProps) {
   const router = useRouter();
   const { metrics, setDensityPreference, setTheme } = useAdaptiveViewport();
@@ -131,9 +150,16 @@ export function MochiBoard({
   const [archive, setArchive] = useState<DoodleArchiveItem[]>(() =>
     demoMode ? demoDefaults!.archive : initialArchive
   );
-  const [journal, setJournal] = useState<PromptJournalEntry[]>(() =>
-    demoMode ? demoDefaults!.journal : []
+  const [letters, setLetters] = useState<AnniversaryLetter[]>(() =>
+    demoMode
+      ? demoDefaults!.letters
+      : initialLetters.map((l) => ({ ...l, photos: normalizeLetterPhotos(l.photos) }))
   );
+  const [archiveInitialTab, setArchiveInitialTab] = useState<'fridge' | 'letters'>('fridge');
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [activeGiftLetter, setActiveGiftLetter] = useState<AnniversaryLetter | null>(null);
+  const [giftStartUnwrapped, setGiftStartUnwrapped] = useState(false);
+  const autoOpenedGiftRef = useRef(false);
 
   const [sharedWidgets, setSharedWidgets] = useState<SharedWidgetsData>(() =>
     normalizeSharedWidgets((initialRoom || demoDefaults!.room).shared_widgets)
@@ -506,6 +532,57 @@ export function MochiBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [demoMode]);
 
+  const hydrateLetterPhotos = useCallback(
+    async (items: AnniversaryLetter[]): Promise<AnniversaryLetter[]> => {
+      if (!supabase || demoMode) return items;
+      return Promise.all(
+        items.map(async (letter) => {
+          const normalized = normalizeLetterPhotos(letter.photos);
+          if (normalized.length === 0) return { ...letter, photos: [] };
+          const hydratedPhotos = await Promise.all(
+            normalized.map(async (photo) => {
+              if (photo.signedUrl || !photo.path) return photo;
+              const { data } = await supabase.storage
+                .from('mochi-media')
+                .createSignedUrl(photo.path, 3600);
+              return { ...photo, signedUrl: data?.signedUrl };
+            })
+          );
+          return { ...letter, photos: hydratedPhotos };
+        })
+      );
+    },
+    [demoMode, supabase]
+  );
+
+  useEffect(() => {
+    if (demoMode || letters.length === 0) return;
+    let active = true;
+    hydrateLetterPhotos(letters).then((hydrated) => {
+      if (active) setLetters(hydrated);
+    });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [demoMode]);
+
+  // Auto-surface unopened unlocked gift letter on initial open or notification tap
+  useEffect(() => {
+    if (autoOpenedGiftRef.current) return;
+    const unopened = getUnopenedUnlockedLetters(letters, me.user_id);
+    if (unopened.length > 0 && (!demoMode || initialAction === 'letter')) {
+      autoOpenedGiftRef.current = true;
+      setGiftStartUnwrapped(false);
+      setActiveGiftLetter(unopened[0]);
+      triggerHaptic([80, 40, 120]);
+    } else if (initialAction === 'letter') {
+      autoOpenedGiftRef.current = true;
+      setArchiveInitialTab('letters');
+      setArchiveOpen(true);
+    }
+  }, [demoMode, initialAction, letters, me.user_id, triggerHaptic]);
+
   useEffect(() => {
     if (!supabase || demoMode) return;
 
@@ -619,6 +696,46 @@ export function MochiBoard({
                 ? `📋 ${pName}: ${ping.message}`
                 : `${pName} updated your shared tasks 📋`
             );
+          } else if (ping.kind === 'letter') {
+            triggerHaptic([100, 60, 100, 60, 220]);
+            showToast(
+              ping.message
+                ? `🎁 ${pName}: ${ping.message}`
+                : `🎁 ${pName} sent you a special letter!`
+            );
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'anniversary_letters', filter: `room_id=eq.${room.id}` },
+        async (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as { id?: string } | undefined;
+            if (!oldRow?.id) return;
+            setLetters((prev) => prev.filter((l) => l.id !== oldRow.id));
+            return;
+          }
+          const rawRow = payload.new as AnniversaryLetter | undefined;
+          if (!rawRow?.id) return;
+          const [hydrated] = await hydrateLetterPhotos([
+            { ...rawRow, photos: normalizeLetterPhotos(rawRow.photos) },
+          ]);
+          setLetters((prev) => {
+            const exists = prev.some((l) => l.id === hydrated.id);
+            if (exists) {
+              return prev.map((l) => (l.id === hydrated.id ? hydrated : l));
+            }
+            return [hydrated, ...prev];
+          });
+          if (
+            hydrated.sender_id !== me.user_id &&
+            Boolean(hydrated.unlocked_at) &&
+            !hydrated.opened_at
+          ) {
+            setGiftStartUnwrapped(false);
+            setActiveGiftLetter(hydrated);
+            triggerHaptic([80, 40, 120, 40, 200]);
           }
         }
       )
@@ -648,6 +765,7 @@ export function MochiBoard({
   }, [
     demoMode,
     hydrateArchiveUrls,
+    hydrateLetterPhotos,
     me.user_id,
     room.id,
     showToast,
@@ -1268,14 +1386,216 @@ export function MochiBoard({
     [demoMode, supabase]
   );
 
-  const handleOpenArchive = useCallback(async () => {
+  const handleOpenArchive = useCallback(() => {
+    setArchiveInitialTab('fridge');
     setArchiveOpen(true);
-    if (demoMode || !supabase) return;
-    const { data } = await supabase.rpc('get_revealed_prompt_history', { p_limit: 30 });
-    if (Array.isArray(data)) {
-      setJournal(data as PromptJournalEntry[]);
-    }
-  }, [demoMode, supabase]);
+  }, []);
+
+  const handleOpenLetter = useCallback(
+    (letter: AnniversaryLetter, replayGift: boolean) => {
+      setArchiveOpen(false);
+      setGiftStartUnwrapped(!replayGift && Boolean(letter.opened_at));
+      setActiveGiftLetter(letter);
+    },
+    []
+  );
+
+  const handleMarkLetterOpened = useCallback(
+    async (letter: AnniversaryLetter) => {
+      if (letter.opened_at) return;
+      const nowIso = new Date().toISOString();
+      setLetters((prev) =>
+        prev.map((l) => (l.id === letter.id ? { ...l, opened_at: nowIso } : l))
+      );
+      setActiveGiftLetter((prev) =>
+        prev && prev.id === letter.id ? { ...prev, opened_at: nowIso } : prev
+      );
+      if (demoMode || !supabase) return;
+      await supabase
+        .from('anniversary_letters')
+        .update({ opened_at: nowIso })
+        .eq('id', letter.id);
+    },
+    [demoMode, supabase]
+  );
+
+  const handleSendLetter = useCallback(
+    async (
+      payload: LetterComposerSubmitPayload
+    ): Promise<{ ok: boolean; message?: string }> => {
+      const nowIso = new Date().toISOString();
+      const partnerWaiting = getWaitingPartnerLetters(letters, me.user_id);
+
+      if (demoMode) {
+        const unlockedNow =
+          payload.delivery_mode === 'instant' || partnerWaiting.length > 0
+            ? nowIso
+            : null;
+        const created: AnniversaryLetter = {
+          id: `demo-letter-${Date.now()}`,
+          room_id: room.id,
+          sender_id: me.user_id,
+          title: payload.title,
+          occasion_label: payload.occasion_label,
+          body: payload.body,
+          photos: payload.photos.map((p) => ({
+            id: p.id,
+            path: '',
+            caption: p.caption,
+            rotation: p.rotation,
+            signedUrl: p.previewUrl,
+          })),
+          gift_theme: payload.gift_theme,
+          delivery_mode: payload.delivery_mode,
+          sent_at: nowIso,
+          unlocked_at: unlockedNow,
+          opened_at: null,
+          created_at: nowIso,
+        };
+        setLetters((prev) => [
+          created,
+          ...prev.map((l) =>
+            partnerWaiting.some((w) => w.id === l.id)
+              ? { ...l, unlocked_at: nowIso }
+              : l
+          ),
+        ]);
+        showToast(
+          unlockedNow
+            ? 'Gift wrapped & saved to Fridge → Letters 🎁'
+            : 'Wrapped & waiting to open together 🔒'
+        );
+        return { ok: true };
+      }
+
+      if (!supabase) {
+        return { ok: false, message: 'Supabase client unavailable.' };
+      }
+
+      const letterId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+      const uploadedPhotos = [];
+      for (const photo of payload.photos) {
+        const path = `${room.id}/letters/${letterId}/${photo.id}.webp`;
+        const { error: uploadError } = await supabase.storage
+          .from('mochi-media')
+          .upload(path, photo.blob, { contentType: 'image/webp', upsert: true });
+        if (uploadError) {
+          return { ok: false, message: `Photo upload failed: ${uploadError.message}` };
+        }
+        uploadedPhotos.push({
+          id: photo.id,
+          path,
+          caption: photo.caption.trim().slice(0, 60),
+          rotation: photo.rotation,
+        });
+      }
+
+      const { data: inserted, error: insertError } = await supabase
+        .from('anniversary_letters')
+        .insert({
+          id: letterId,
+          room_id: room.id,
+          sender_id: me.user_id,
+          title: payload.title,
+          occasion_label: payload.occasion_label,
+          body: payload.body,
+          photos: uploadedPhotos,
+          gift_theme: payload.gift_theme,
+          delivery_mode: payload.delivery_mode,
+        })
+        .select('*')
+        .single();
+
+      if (insertError || !inserted) {
+        return {
+          ok: false,
+          message: insertError?.message || 'Could not save your letter right now.',
+        };
+      }
+
+      // Re-fetch so trigger-set unlocked_at is reflected immediately
+      const { data: refreshed } = await supabase
+        .from('anniversary_letters')
+        .select('*')
+        .eq('room_id', room.id)
+        .order('sent_at', { ascending: false })
+        .limit(50);
+
+      if (refreshed) {
+        const hydrated = await hydrateLetterPhotos(refreshed as AnniversaryLetter[]);
+        setLetters(hydrated);
+      }
+
+      const unlockedTogether = partnerWaiting.length > 0;
+      const isWaiting = payload.delivery_mode === 'wait_together' && !unlockedTogether;
+      const pushDetail = unlockedTogether
+        ? 'Both anniversary gifts are unlocked! Tap to unwrap together ✨'
+        : isWaiting
+        ? 'Wrapped a letter to open together! Write yours to unlock both 💌'
+        : `${payload.occasion_label}: ${payload.title}`;
+
+      await Promise.all([
+        supabase.from('pings').insert({
+          room_id: room.id,
+          sender_id: me.user_id,
+          kind: 'letter',
+          message: pushDetail.slice(0, 140),
+        }),
+        notifyPartnerPush('letter', pushDetail.slice(0, 160)),
+      ]);
+
+      showToast(
+        unlockedTogether
+          ? 'Both gifts unlocked together! 🎁✨'
+          : isWaiting
+          ? 'Wrapped & waiting for partner 🔒'
+          : 'Gift letter sent & saved to Fridge 🎁'
+      );
+      return { ok: true };
+    },
+    [demoMode, hydrateLetterPhotos, letters, me.user_id, notifyPartnerPush, room.id, showToast, supabase]
+  );
+
+  const handleUnlockLetterNow = useCallback(
+    async (letter: AnniversaryLetter) => {
+      const nowIso = new Date().toISOString();
+      setLetters((prev) =>
+        prev.map((l) => (l.id === letter.id ? { ...l, unlocked_at: nowIso } : l))
+      );
+      if (demoMode || !supabase) {
+        showToast('Gift unlocked! 🎁');
+        return;
+      }
+      await supabase
+        .from('anniversary_letters')
+        .update({ unlocked_at: nowIso })
+        .eq('id', letter.id);
+      void notifyPartnerPush('letter', `${letter.occasion_label}: ${letter.title}`);
+      showToast('Gift unlocked & sent to partner 🎁');
+    },
+    [demoMode, notifyPartnerPush, showToast, supabase]
+  );
+
+  const handleDeleteLetter = useCallback(
+    async (letter: AnniversaryLetter) => {
+      setLetters((prev) => prev.filter((l) => l.id !== letter.id));
+      if (demoMode || !supabase) {
+        showToast('Letter removed');
+        return;
+      }
+      await supabase.from('anniversary_letters').delete().eq('id', letter.id);
+      const paths = letter.photos.map((p) => p.path).filter(Boolean);
+      if (paths.length > 0) {
+        await supabase.storage.from('mochi-media').remove(paths);
+      }
+      showToast('Letter removed');
+    },
+    [demoMode, showToast, supabase]
+  );
 
   const handleOpenCustomize = useCallback(() => {
     setCustomizeInitialTab('widgets');
@@ -1497,6 +1817,16 @@ export function MochiBoard({
     return { openTaskCount: open, overdueTaskCount: overdue };
   }, [tasks]);
 
+  const unopenedLetters = useMemo(
+    () => getUnopenedUnlockedLetters(letters, me.user_id),
+    [letters, me.user_id]
+  );
+
+  const waitingPartnerLetters = useMemo(
+    () => getWaitingPartnerLetters(letters, me.user_id),
+    [letters, me.user_id]
+  );
+
   const hasPresenceWidget = boardWidgets.some((w) => w.id === 'presence');
 
   const layoutMode = useMemo(
@@ -1533,6 +1863,7 @@ export function MochiBoard({
             onOpenCustomize={handleOpenCustomize}
             onOpenSettings={handleOpenSettings}
             archiveCount={archive.length}
+            unopenedLetterCount={unopenedLetters.length}
             size={config.size}
             surface={config.surface}
             showTimestamp={config.options?.showTimestamp !== false}
@@ -1639,6 +1970,52 @@ export function MochiBoard({
         }}
         onDismiss={() => setAvailableUpdate(null)}
       />
+
+      {unopenedLetters.length > 0 && !activeGiftLetter && (
+        <button
+          type="button"
+          onClick={() => handleOpenLetter(unopenedLetters[0], true)}
+          className="w-full px-3.5 py-2.5 rounded-2xl bg-[#FFF0F2] border-2 border-[#F4A5AE] flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Gift className="w-4 h-4 text-[#E46E7D] animate-bounce shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#8F2D3B] truncate">
+                Unopened Gift from {partner?.avatar_emoji || '🍓'} {partner?.display_name || 'Partner'}!
+              </p>
+              <p className="text-[11px] text-[#B84A5B] truncate">
+                {unopenedLetters[0].occasion_label} · Tap to unwrap your letter
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-xl bg-[#2D2926] text-white text-[11px] font-semibold shrink-0">
+            Open
+          </span>
+        </button>
+      )}
+
+      {waitingPartnerLetters.length > 0 && unopenedLetters.length === 0 && (
+        <button
+          type="button"
+          onClick={() => setComposerOpen(true)}
+          className="w-full px-3.5 py-2.5 rounded-2xl bg-[#FFF8D6] border border-[#EBCB6F] flex items-center justify-between gap-2 text-left shadow-xs active:scale-[0.99] transition shrink-0"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Heart className="w-4 h-4 text-[#D49A2A] fill-[#EBCB6F] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#6E5312] truncate">
+                {partner?.display_name || 'Partner'} wrapped a letter to open together!
+              </p>
+              <p className="text-[11px] text-[#8B6415] truncate">
+                Write yours to unlock both gifts at the same time
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-xl bg-[#2D2926] text-white text-[11px] font-semibold shrink-0">
+            Write
+          </span>
+        </button>
+      )}
 
       <InstallGuideBanner />
 
@@ -1790,8 +2167,47 @@ export function MochiBoard({
           open={archiveOpen}
           onClose={() => setArchiveOpen(false)}
           archive={archive}
-          journal={journal}
+          letters={letters}
+          me={me}
+          partner={partner}
+          initialTab={archiveInitialTab}
           onDeleteArchive={handleDeleteArchive}
+          onOpenComposer={() => {
+            setArchiveOpen(false);
+            setComposerOpen(true);
+          }}
+          onOpenLetter={handleOpenLetter}
+          onUnlockLetterNow={handleUnlockLetterNow}
+          onDeleteLetter={handleDeleteLetter}
+        />
+      )}
+
+      {composerOpen && (
+        <LetterComposerSheet
+          open={composerOpen}
+          onClose={() => setComposerOpen(false)}
+          partnerHasWaitingLetter={waitingPartnerLetters.length > 0}
+          partnerName={partner?.display_name || null}
+          onSendLetter={handleSendLetter}
+        />
+      )}
+
+      {activeGiftLetter && (
+        <GiftLetterModal
+          letter={activeGiftLetter}
+          senderName={
+            activeGiftLetter.sender_id === me.user_id
+              ? me.display_name
+              : partner?.display_name || 'Partner'
+          }
+          senderAvatar={
+            activeGiftLetter.sender_id === me.user_id
+              ? me.avatar_emoji
+              : partner?.avatar_emoji || '🍓'
+          }
+          startUnwrapped={giftStartUnwrapped}
+          onMarkOpened={handleMarkLetterOpened}
+          onClose={() => setActiveGiftLetter(null)}
         />
       )}
 

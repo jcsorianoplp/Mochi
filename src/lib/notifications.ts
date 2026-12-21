@@ -14,6 +14,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   prompt: true,
   note: true,
   task: true,
+  letter: true,
 };
 
 export const DOODLE_PUSH_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes
@@ -30,6 +31,7 @@ export function normalizeNotificationPrefs(raw: unknown): NotificationPrefs {
     prompt: typeof obj.prompt === 'boolean' ? obj.prompt : true,
     note: typeof obj.note === 'boolean' ? obj.note : true,
     task: typeof obj.task === 'boolean' ? obj.task : true,
+    letter: typeof obj.letter === 'boolean' ? obj.letter : true,
   };
 }
 

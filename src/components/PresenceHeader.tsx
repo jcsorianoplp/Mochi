@@ -17,6 +17,7 @@ interface PresenceHeaderProps {
   onOpenCustomize: () => void;
   onOpenSettings: () => void;
   archiveCount: number;
+  unopenedLetterCount?: number;
   size?: WidgetSize;
   surface?: WidgetSurface;
   showTimestamp?: boolean;
@@ -33,6 +34,7 @@ export const PresenceHeader = memo(function PresenceHeader({
   onOpenCustomize,
   onOpenSettings,
   archiveCount,
+  unopenedLetterCount = 0,
   size = 'standard',
   surface = 'default',
   showTimestamp = true,
@@ -176,11 +178,15 @@ export const PresenceHeader = memo(function PresenceHeader({
         >
           <Archive className="w-3.5 h-3.5 text-[#7C726A] shrink-0" />
           <span className="truncate">Fridge</span>
-          {archiveCount > 0 && (
+          {unopenedLetterCount > 0 ? (
+            <span className="inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full bg-[#E46E7D] text-[10px] font-bold text-white animate-pulse">
+              🎁
+            </span>
+          ) : archiveCount > 0 ? (
             <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-[#F4A5AE]/35 text-[10px] font-bold text-[#B84A5B]">
               {archiveCount}
             </span>
-          )}
+          ) : null}
         </button>
 
         <button

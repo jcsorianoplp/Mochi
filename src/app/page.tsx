@@ -2,6 +2,7 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { MochiBoard, type ShortcutAction } from '@/components/MochiBoard';
 import type {
+  AnniversaryLetter,
   CanvasState,
   DoodleArchiveItem,
   Room,
@@ -12,7 +13,7 @@ import type {
 
 export const dynamic = 'force-dynamic';
 
-const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'tasks', 'widgets'];
+const VALID_ACTIONS: ShortcutAction[] = ['ping', 'draw', 'note', 'tasks', 'widgets', 'letter'];
 
 export default async function HomePage({
   searchParams,
@@ -55,6 +56,7 @@ export default async function HomePage({
     { data: canvas },
     { data: archive },
     { data: tasks },
+    { data: letters },
   ] = await Promise.all([
     supabase.from('rooms').select('*').eq('id', myMember.room_id).single(),
     supabase.from('room_members').select('*').eq('room_id', myMember.room_id),
@@ -78,6 +80,12 @@ export default async function HomePage({
       .order('due_at', { ascending: true, nullsFirst: false })
       .order('created_at', { ascending: false })
       .limit(60),
+    supabase
+      .from('anniversary_letters')
+      .select('*')
+      .eq('room_id', myMember.room_id)
+      .order('sent_at', { ascending: false })
+      .limit(50),
   ]);
 
   if (!room) {
@@ -108,6 +116,7 @@ export default async function HomePage({
       initialCanvas={typedCanvas}
       initialArchive={(archive || []) as DoodleArchiveItem[]}
       initialTasks={(tasks || []) as SharedTask[]}
+      initialLetters={(letters || []) as AnniversaryLetter[]}
     />
   );
 }

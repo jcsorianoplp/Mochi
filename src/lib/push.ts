@@ -105,6 +105,17 @@ export function buildPushPayload(
         forceAlert,
         timestamp,
       };
+    case 'letter':
+      return {
+        kind,
+        title: `🎁 Special letter from ${safeName}`,
+        body: cleanDetail || 'Tap to unwrap your gift on Mochi 💌',
+        url: '/?action=letter',
+        tag: 'mochi-letter',
+        vibrate: [100, 60, 100, 60, 220],
+        forceAlert,
+        timestamp,
+      };
   }
 }
 

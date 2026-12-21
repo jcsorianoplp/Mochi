@@ -26,6 +26,11 @@ describe('push helpers', () => {
     expect(reminder.tag).toBe('mochi-task');
     expect(reminder.title).toContain('Reminder');
     expect(reminder.url).toBe('/?action=tasks');
+
+    const letter = buildPushPayload('letter', 'Mina', 'Open your anniversary gift!');
+    expect(letter.tag).toBe('mochi-letter');
+    expect(letter.title).toContain('Mina');
+    expect(letter.url).toBe('/?action=letter');
   });
 
   it('detects 404 and 410 expired push subscription errors', () => {
